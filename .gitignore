@@ -1,0 +1,23 @@
+# Arduino IDE / CLI build outputs
+*.hex
+*.elf
+*.bin
+build/
+.arduino/
+
+# PlatformIO
+.pio/
+.pioenvs/
+.piolibdeps/
+
+# Python helper cache
+__pycache__/
+*.pyc
+
+# OS / Editor files
+.DS_Store
+Thumbs.db
+*.swp
+*~
+.vscode/
+.idea/
