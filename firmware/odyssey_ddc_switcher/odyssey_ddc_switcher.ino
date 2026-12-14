@@ -13,8 +13,8 @@
  *
  * Push Buttons (momentary switch between pin and GND, using INPUT_PULLUP):
  *   D4 -> DisplayPort (0x0F)
- *   D5 -> HDMI 1      (0x05 — may be 0x11 on some firmware revisions)
- *   D6 -> HDMI 2      (0x06 — may be 0x12 on some firmware revisions)
+ *   D5 -> HDMI 1      (0x05, or 0x11 on some firmware revisions)
+ *   D6 -> HDMI 2      (0x06, or 0x12 on some firmware revisions)
  *
  * Serial Monitor (115200 baud) discovery commands:
  *   r         -> Read current VCP 0x60 (Input Source) hex code

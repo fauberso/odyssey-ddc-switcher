@@ -419,7 +419,7 @@ def draw_hdmi_breakout() -> str:
 
     # Silkscreen title
     g.append(f'<text x="{HDMI_X + 54}" y="{HDMI_Y + 89}" font-size="13" font-weight="800" fill="#FFFFFF" letter-spacing="0.3">HDMI Type-A Breakout Board</text>')
-    g.append(f'<text x="{HDMI_X + 54}" y="{HDMI_Y + 107}" font-size="9.8" font-weight="600" fill="#BBF7D0">Using DDC/CI I²C bus (Pins 15–18) — Pin 13 (CEC) unused on Odyssey G95C</text>')
+    g.append(f'<text x="{HDMI_X + 54}" y="{HDMI_Y + 107}" font-size="9.6" font-weight="600" fill="#BBF7D0">DDC/CI over I2C (Pins 15-18). Pin 13 (CEC) is unused.</text>')
 
     # Highlight box around Pins 15..18
     hl_x = hdmi_pin_x(15) - 12
@@ -450,7 +450,7 @@ def draw_hdmi_breakout() -> str:
 
 
 def draw_legend() -> str:
-    """Draws a crisp right-hand wiring summary, bill of materials, and serial commands."""
+    """Draws a right-hand wiring summary and bill of materials."""
     lx = 928
     ly = 104
     lw = 356
@@ -468,9 +468,9 @@ def draw_legend() -> str:
         ("#16A34A", "A4 (SDA)", "HDMI Pin 16 (SDA)", "4.7 kΩ pull-up (R1) to 5V"),
         ("#1E293B", "GND",      "HDMI Pin 17 + Buttons", "Common ground rail"),
         ("#DC2626", "5V",       "HDMI Pin 18 (+5V)", "Spare port power rail"),
-        ("#2563EB", "D4",       "Button 1 → GND", "DisplayPort (0x0F)"),
-        ("#9333EA", "D5",       "Button 2 → GND", "HDMI 1 (0x05 / 0x11)"),
-        ("#0891B2", "D6",       "Button 3 → GND", "HDMI 2 (0x06 / 0x12)"),
+        ("#2563EB", "D4",       "Button 1 to GND", "DisplayPort (0x0F)"),
+        ("#9333EA", "D5",       "Button 2 to GND", "HDMI 1 (0x05 / 0x11)"),
+        ("#0891B2", "D6",       "Button 3 to GND", "HDMI 2 (0x06 / 0x12)"),
     ]
     ry = ly + 56
     for color, src, dst, note in rows:
@@ -480,40 +480,23 @@ def draw_legend() -> str:
         g.append(f'<text x="{lx + 114}" y="{ry + 12}" font-size="9.3" fill="#64748B">{escape(note)}</text>')
         ry += 33
 
-    # Card 2: Components
-    c2y = ly + 312
+    # Card 2: Parts
+    c2y = ly + 314
     g.append(f'<rect x="{lx}" y="{c2y}" width="{lw}" height="164" rx="10" fill="#FFFFFF" stroke="#CBD5E1" stroke-width="1.5" filter="url(#shadow)"/>')
-    g.append(f'<text x="{lx + 16}" y="{c2y + 26}" font-size="12.5" font-weight="800" fill="#0F172A">Bill of Materials</text>')
+    g.append(f'<text x="{lx + 16}" y="{c2y + 26}" font-size="12.5" font-weight="800" fill="#0F172A">Parts</text>')
     g.append(f'<line x1="{lx + 16}" y1="{c2y + 35}" x2="{lx + lw - 16}" y2="{c2y + 35}" stroke="#E2E8F0" stroke-width="1.2"/>')
     bom = [
-        "1× Arduino Nano v3 (ATmega328P, 5V)",
-        "1× HDMI Type-A Breakout Board",
-        "2× 4.7 kΩ Resistors (Yellow-Violet-Red-Gold)",
-        "3× Momentary Push Buttons",
-        "1× Half-Size Breadboard + Jumper Wires",
+        "1x Arduino Nano v3 (ATmega328P, 5V)",
+        "1x HDMI Type-A Breakout Board",
+        "2x 4.7 kΩ Resistors (Yellow-Violet-Red-Gold)",
+        "3x Momentary Push Buttons",
+        "1x Half-Size Breadboard and Jumper Wires",
     ]
     by = c2y + 56
     for item in bom:
         g.append(f'<circle cx="{lx + 22}" cy="{by - 3.5}" r="2.6" fill="#007A82"/>')
         g.append(f'<text x="{lx + 32}" y="{by}" font-size="10.8" font-weight="500" fill="#334155">{escape(item)}</text>')
         by += 22
-
-    # Card 3: Serial Discovery Quick Reference
-    c3y = c2y + 184
-    g.append(f'<rect x="{lx}" y="{c3y}" width="{lw}" height="140" rx="10" fill="#F0F9FF" stroke="#38BDF8" stroke-width="1.5"/>')
-    g.append(f'<text x="{lx + 16}" y="{c3y + 25}" font-size="12" font-weight="800" fill="#0369A1">Serial Monitor Helper (115200 baud)</text>')
-    cmds = [
-        ("r",         "Read current input (VCP 0x60)"),
-        ("p",         "Read current PBP mode (VCP 0xE2)"),
-        ("scan",      "Check I²C: EDID (0x50) &amp; DDC (0x37)"),
-        ("0F / 05",   "Switch VCP 0x60 directly by hex"),
-        ("pbp 03",    "Switch PBP mode (00=Off, 03=50/50)"),
-    ]
-    ty = c3y + 47
-    for cmd, desc in cmds:
-        g.append(f'<text x="{lx + 16}" y="{ty}" font-size="10.2" font-weight="800" fill="#0C4A6E">{cmd}</text>')
-        g.append(f'<text x="{lx + 86}" y="{ty}" font-size="10.0" font-weight="500" fill="#334155">— {desc}</text>')
-        ty += 18
 
     g.append("</g>")
     return "\n".join(g)
@@ -546,8 +529,8 @@ def build_svg() -> str:
         # Clean light Fritzing canvas background
         f'<rect width="{W}" height="{H}" fill="#F8FAFC"/>',
         # Header banner
-        '<text x="96" y="42" font-size="23" font-weight="800" fill="#0F172A">Samsung Odyssey G95C / Neo G95NC — DDC/CI Input Switcher</text>',
-        '<text x="96" y="66" font-size="13" font-weight="500" fill="#475569">Fritzing-Style Breadboard Wiring Diagram · Arduino Nano v3 + HDMI Breakout Board (I²C @ 0x37)</text>',
+        '<text x="96" y="42" font-size="23" font-weight="800" fill="#0F172A">Samsung Odyssey G95C / Neo G95NC: DDC/CI Input Switcher</text>',
+        '<text x="96" y="66" font-size="13" font-weight="500" fill="#475569">Breadboard wiring for an Arduino Nano v3 and HDMI breakout board (I2C at 0x37)</text>',
     ]
 
     # 1. Breadboard base
@@ -571,9 +554,9 @@ def build_svg() -> str:
     )
 
     # Three tactile pushbuttons straddling rows e and f on the right half
-    parts.append(draw_pushbutton(20, "DisplayPort", "D4 · 0x0F", "#2563EB"))
-    parts.append(draw_pushbutton(24, "HDMI 1", "D5 · 0x05", "#9333EA"))
-    parts.append(draw_pushbutton(28, "HDMI 2", "D6 · 0x06", "#0891B2"))
+    parts.append(draw_pushbutton(20, "DisplayPort", "D4 (0x0F)", "#2563EB"))
+    parts.append(draw_pushbutton(24, "HDMI 1", "D5 (0x05)", "#9333EA"))
+    parts.append(draw_pushbutton(28, "HDMI 2", "D6 (0x06)", "#0891B2"))
 
     # 3. HDMI Breakout Board below breadboard
     parts.append(draw_hdmi_breakout())
@@ -673,7 +656,7 @@ def build_svg() -> str:
     # Footer note
     parts.append(
         f'<text x="96" y="{H - 18}" font-size="10.5" fill="#64748B">'
-        'Note: Supply +5V to HDMI Pin 18 ONLY when plugged into a dedicated/spare HDMI port on the monitor.'
+        'Note: Only connect +5V to HDMI Pin 18 when using a spare HDMI port on the monitor.'
         '</text>'
     )
 
