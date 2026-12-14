@@ -3,7 +3,7 @@
  *
  * Uses an Arduino Nano + HDMI breakout board plugged into a spare HDMI port
  * to switch monitor inputs (DisplayPort, HDMI 1, HDMI 2, HDMI 3) and PBP modes
- * via VESA DDC/CI (I2C @ 0x37) using physical push buttons or exposed wires.
+ * via VESA DDC/CI (I2C @ 0x37) using physical push buttons.
  *
  * Wiring (Arduino Nano -> HDMI Breakout):
  *   A5 (SCL) -> HDMI Pin 15 (DDC SCL)  [with 4.7k pull-up to 5V]
@@ -11,7 +11,7 @@
  *   GND      -> HDMI Pin 17 (DDC/CEC GND)
  *   5V       -> HDMI Pin 18 (+5V Power, spare port only!)
  *
- * Triggers (momentary button or exposed wire tapped to GND):
+ * Push Buttons (momentary switch between pin and GND, using INPUT_PULLUP):
  *   D4 -> DisplayPort (0x0F)
  *   D5 -> HDMI 1      (0x05 — may be 0x11 on some firmware revisions)
  *   D6 -> HDMI 2      (0x06 — may be 0x12 on some firmware revisions)
@@ -37,7 +37,6 @@ static const uint8_t VCP_INPUT_SOURCE = 0x60; // Standard Input Source Select
 static const uint8_t VCP_SAMSUNG_PBP  = 0xE2; // Samsung PBP/PIP Layout Mode
 
 // Debounce window in milliseconds.
-// Increase to 150-200 ms if using bare/exposed wires instead of tactile switches.
 static const uint32_t DEBOUNCE_MS = 60;
 
 // I2C bus clock in Hz (50 kHz is significantly more reliable over HDMI cables)
@@ -235,7 +234,7 @@ void setup() {
 void loop() {
   const uint32_t now = millis();
 
-  // Check physical buttons / exposed wire triggers
+  // Check physical push buttons
   for (uint8_t i = 0; i < NUM_TRIGGERS; ++i) {
     SourceTrigger& t = triggers[i];
     const bool reading = digitalRead(t.pin);

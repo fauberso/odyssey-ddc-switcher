@@ -450,7 +450,7 @@ def draw_hdmi_breakout() -> str:
 
 
 def draw_legend() -> str:
-    """Draws a crisp right-hand wiring summary, bill of materials, and bare-wire tip."""
+    """Draws a crisp right-hand wiring summary, bill of materials, and serial commands."""
     lx = 928
     ly = 104
     lw = 356
@@ -489,7 +489,7 @@ def draw_legend() -> str:
         "1× Arduino Nano v3 (ATmega328P, 5V)",
         "1× HDMI Type-A Breakout Board",
         "2× 4.7 kΩ Resistors (Yellow-Violet-Red-Gold)",
-        "3× Momentary Push Buttons (optional*)",
+        "3× Momentary Push Buttons",
         "1× Half-Size Breadboard + Jumper Wires",
     ]
     by = c2y + 56
@@ -498,20 +498,21 @@ def draw_legend() -> str:
         g.append(f'<text x="{lx + 32}" y="{by}" font-size="10.8" font-weight="500" fill="#334155">{escape(item)}</text>')
         by += 22
 
-    # Card 3: No Buttons? Tip
+    # Card 3: Serial Discovery Quick Reference
     c3y = c2y + 184
-    g.append(f'<rect x="{lx}" y="{c3y}" width="{lw}" height="140" rx="10" fill="#FEFCE8" stroke="#FACC15" stroke-width="1.6"/>')
-    g.append(f'<text x="{lx + 16}" y="{c3y + 25}" font-size="12" font-weight="800" fill="#854D0E">*No Buttons? Use Exposed Wires!</text>')
-    tips = [
-        "D4, D5, and D6 use INPUT_PULLUP (~30 kΩ).",
-        "Simply tap a loose GND wire to D4, D5, or D6",
-        "to switch inputs safely (~0.15 mA draw).",
-        "Keep the loose GND wire away from the 5V pin",
-        "and HDMI Pin 18 to avoid shorting power.",
+    g.append(f'<rect x="{lx}" y="{c3y}" width="{lw}" height="140" rx="10" fill="#F0F9FF" stroke="#38BDF8" stroke-width="1.5"/>')
+    g.append(f'<text x="{lx + 16}" y="{c3y + 25}" font-size="12" font-weight="800" fill="#0369A1">Serial Monitor Helper (115200 baud)</text>')
+    cmds = [
+        ("r",         "Read current input (VCP 0x60)"),
+        ("p",         "Read current PBP mode (VCP 0xE2)"),
+        ("scan",      "Check I²C: EDID (0x50) &amp; DDC (0x37)"),
+        ("0F / 05",   "Switch VCP 0x60 directly by hex"),
+        ("pbp 03",    "Switch PBP mode (00=Off, 03=50/50)"),
     ]
     ty = c3y + 47
-    for line in tips:
-        g.append(f'<text x="{lx + 16}" y="{ty}" font-size="10.3" font-weight="500" fill="#713F12">{escape(line)}</text>')
+    for cmd, desc in cmds:
+        g.append(f'<text x="{lx + 16}" y="{ty}" font-size="10.2" font-weight="800" fill="#0C4A6E">{cmd}</text>')
+        g.append(f'<text x="{lx + 86}" y="{ty}" font-size="10.0" font-weight="500" fill="#334155">— {desc}</text>')
         ty += 18
 
     g.append("</g>")

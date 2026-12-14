@@ -897,16 +897,21 @@
 <circle cx="950" cy="512.5" r="2.6" fill="#007A82"/>
 <text x="960" y="516" font-size="10.8" font-weight="500" fill="#334155">2× 4.7 kΩ Resistors (Yellow-Violet-Red-Gold)</text>
 <circle cx="950" cy="534.5" r="2.6" fill="#007A82"/>
-<text x="960" y="538" font-size="10.8" font-weight="500" fill="#334155">3× Momentary Push Buttons (optional*)</text>
+<text x="960" y="538" font-size="10.8" font-weight="500" fill="#334155">3× Momentary Push Buttons</text>
 <circle cx="950" cy="556.5" r="2.6" fill="#007A82"/>
 <text x="960" y="560" font-size="10.8" font-weight="500" fill="#334155">1× Half-Size Breadboard + Jumper Wires</text>
-<rect x="928" y="600" width="356" height="140" rx="10" fill="#FEFCE8" stroke="#FACC15" stroke-width="1.6"/>
-<text x="944" y="625" font-size="12" font-weight="800" fill="#854D0E">*No Buttons? Use Exposed Wires!</text>
-<text x="944" y="647" font-size="10.3" font-weight="500" fill="#713F12">D4, D5, and D6 use INPUT_PULLUP (~30 kΩ).</text>
-<text x="944" y="665" font-size="10.3" font-weight="500" fill="#713F12">Simply tap a loose GND wire to D4, D5, or D6</text>
-<text x="944" y="683" font-size="10.3" font-weight="500" fill="#713F12">to switch inputs safely (~0.15 mA draw).</text>
-<text x="944" y="701" font-size="10.3" font-weight="500" fill="#713F12">Keep the loose GND wire away from the 5V pin</text>
-<text x="944" y="719" font-size="10.3" font-weight="500" fill="#713F12">and HDMI Pin 18 to avoid shorting power.</text>
+<rect x="928" y="600" width="356" height="140" rx="10" fill="#F0F9FF" stroke="#38BDF8" stroke-width="1.5"/>
+<text x="944" y="625" font-size="12" font-weight="800" fill="#0369A1">Serial Monitor Helper (115200 baud)</text>
+<text x="944" y="647" font-size="10.2" font-weight="800" fill="#0C4A6E">r</text>
+<text x="1014" y="647" font-size="10.0" font-weight="500" fill="#334155">— Read current input (VCP 0x60)</text>
+<text x="944" y="665" font-size="10.2" font-weight="800" fill="#0C4A6E">p</text>
+<text x="1014" y="665" font-size="10.0" font-weight="500" fill="#334155">— Read current PBP mode (VCP 0xE2)</text>
+<text x="944" y="683" font-size="10.2" font-weight="800" fill="#0C4A6E">scan</text>
+<text x="1014" y="683" font-size="10.0" font-weight="500" fill="#334155">— Check I²C: EDID (0x50) &amp; DDC (0x37)</text>
+<text x="944" y="701" font-size="10.2" font-weight="800" fill="#0C4A6E">0F / 05</text>
+<text x="1014" y="701" font-size="10.0" font-weight="500" fill="#334155">— Switch VCP 0x60 directly by hex</text>
+<text x="944" y="719" font-size="10.2" font-weight="800" fill="#0C4A6E">pbp 03</text>
+<text x="1014" y="719" font-size="10.0" font-weight="500" fill="#334155">— Switch PBP mode (00=Off, 03=50/50)</text>
 </g>
 <text x="96" y="812" font-size="10.5" fill="#64748B">Note: Supply +5V to HDMI Pin 18 ONLY when plugged into a dedicated/spare HDMI port on the monitor.</text>
 </svg>

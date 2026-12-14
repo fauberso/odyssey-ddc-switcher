@@ -20,7 +20,7 @@ A simple, zero-dependency Arduino Nano hardware switcher that changes video inpu
 * **1× Arduino Nano v3** (5V, ATmega328P)
 * **1× HDMI Type-A Breakout Board** + standard HDMI cable (plugged into a spare HDMI port on the monitor)
 * **2× 4.7 kΩ Resistors** (Yellow–Violet–Red–Gold; 2.2 kΩ–4.7 kΩ also works) for I²C pull-ups
-* **3× Momentary Push Buttons** *(optional—see [Using Exposed Wires](#using-exposed-wires-no-buttons) below)*
+* **3× Momentary Push Buttons**
 * **1× Half-Size Breadboard** & jumper wires
 
 ---
@@ -40,7 +40,7 @@ HDMI's DDC I²C bus is natively **5V**, so a 5V Arduino Nano connects directly w
 
 > **Using a 3.3V board (ESP32, RP2040, Arduino Zero)?** Insert a bidirectional 3.3V↔5V I²C level shifter on `SDA`/`SCL`, and supply `5V` (e.g., from USB `VBUS`) to HDMI Pin 18.
 
-### Input Triggers (Buttons or Exposed Wires)
+### Input Triggers (Push Buttons)
 
 | Arduino Nano | Trigger Target | Default VCP `0x60` Value |
 | :--- | :--- | :--- |
@@ -48,14 +48,7 @@ HDMI's DDC I²C bus is natively **5V**, so a 5V Arduino Nano connects directly w
 | **`D5`** → `GND` | HDMI 1 | `0x05` *(or `0x11` on some firmware)* |
 | **`D6`** → `GND` | HDMI 2 | `0x06` *(or `0x12` on some firmware)* |
 
-### Using Exposed Wires (No Buttons)
-
-Because `D4`, `D5`, and `D6` use `INPUT_PULLUP` (~30 kΩ internal pull-up), you can skip push buttons entirely:
-
-1. Plug one loose jumper wire into **`GND`**.
-2. Briefly tap its exposed end against `D4`, `D5`, or `D6` (draws only ~0.15 mA).
-3. Keep the loose `GND` wire away from the `5V` pin and HDMI Pin 18 to avoid shorting power.
-4. If bare-wire chatter causes double triggers, increase `DEBOUNCE_MS` in the sketch from `60` to `150`–`200`.
+`D4`, `D5`, and `D6` use internal `INPUT_PULLUP` resistors, so each momentary push button simply connects its pin to `GND` with no external pull-up resistors needed.
 
 ---
 
