@@ -56,17 +56,20 @@ If you're using a 3.3V board (like an ESP32, RP2040, or Arduino Zero), put a bid
   DDC/CI (0x37): OK
 ```
 
-### Finding Your Firmware's Input Codes
+### Finding Your Firmware's Input Codes and Probing VCP Features
 
-Samsung's exact hex values for HDMI 1, 2, and 3 vary a bit across Odyssey firmware versions. Rather than guessing, you can check them over the Serial Monitor:
+Samsung's exact hex values for HDMI 1, 2, and 3 vary a bit across Odyssey firmware versions. Rather than guessing, you can query or write any VCP code directly over the Serial Monitor:
 
 | Command | What it does |
 | :--- | :--- |
-| `r` | Reads the active input's `VCP 0x60` hex code |
-| `p` | Reads the current PBP layout (`VCP 0xE2`) hex code |
+| `r` | Reads the active input's `VCP 0x60` value |
+| `p` | Reads the current PBP layout (`VCP 0xE2`) value |
 | `scan` | Re-checks I2C connectivity to `0x50` (EDID) and `0x37` (DDC/CI) |
-| `<hex>` (e.g. `0F`, `05`, `11`) | Switches input (`VCP 0x60`) right away |
-| `pbp <hex>` (e.g. `pbp 00`, `pbp 03`) | Switches Samsung PBP layout (`VCP 0xE2`) |
+| `get <vcp>` | Reads any VCP code in hex (e.g. `get 10`, `get 0xF8`) and prints current and max values |
+| `set <vcp> <val>` | Writes a 16-bit hex value to any VCP code (e.g. `set 10 32`, `set E3 0110`) |
+| `pbp <hex>` | Shortcut for `set E2 <hex>` (e.g. `pbp 00`, `pbp 03`) |
+| `<hex>` | Shortcut for `set 60 <hex>` (e.g. `0F`, `05`, `11`) |
+| `help` | Prints the command list |
 
 Switch the monitor manually through each input with its joystick, type `r` after each one, and note the hex codes it prints. Then plug those values into the `triggers[]` array in [`odyssey_ddc_switcher.ino`](firmware/odyssey_ddc_switcher/odyssey_ddc_switcher.ino) and upload again.
 
@@ -77,19 +80,37 @@ Switch the monitor manually through each input with its joystick, type `r` after
 | Input | Common hex values |
 | :--- | :--- |
 | DisplayPort | `0x0F` |
-| HDMI 1 | `0x05` or `0x11` |
-| HDMI 2 | `0x06` or `0x12` |
+| HDMI 1 | `0x05` (around firmware 1007.0) or `0x11` (1009.2+) |
+| HDMI 2 | `0x06` (around firmware 1007.0) or `0x12` (1009.2+) |
 | HDMI 3 (57" G95NC) | `0x01` or `0x13` |
 
-### Picture-by-Picture Layout (`VCP 0xE2`, Samsung vendor code)
+### Picture-by-Picture and Samsung Vendor Codes
 
-| Mode | Hex value |
-| :--- | :--- |
-| Single source (PBP off) | `0x00` |
-| 2-way PBP (50 / 50) | `0x03` |
-| 2-way PBP (21:9 + 11:9) | `0x04` |
-| 3-way PBP (57" G95NC) | `0x07`, `0x08`, or `0x09` |
-| Picture-in-Picture (PIP) | `0x10` |
+On the 57" G95NC, `0xE2` and `0xE3` generally require firmware `1009.2` or newer. Reading `0xE2` back can return a wrapped value like `0x39NN` (where the low byte is the layout), and it helps to wait about a second after changing `0xE2` before sending `0x60` or `0xE3`.
+
+| Code | Feature | Values |
+| :--- | :--- | :--- |
+| `0xE2` | PBP / PIP layout | `0x00` off, `0x01` 2-way (last split), `0x03` 2-way 50/50, `0x04` 2-way 21:9 left, `0x06` to `0x09` 3-way splits (57" G95NC), `0x10` PIP |
+| `0xE3` | Pane input source | Packed 16-bit `(pane << 8) \| source`. Panes: `0x00` left, `0x01` middle, `0x02` right. Sources: `0x00` HDMI 1, `0x01` HDMI 2, `0x02` HDMI 3, `0x10` DisplayPort (e.g. `set E3 0110`) |
+| `0xE8` | PBP / PIP audio source | Selects which active split-screen pane drives audio output |
+| `0xF8` | Rear Core Lighting state | `0x00` off, `0x01` manual, `0x03` CoreSync (read-only over DDC) |
+| `0xF9` | Core Lighting effect | Manual mode only: `0` Aurora, `1` Aurora Rotation, `2` Comet, `3` Static, `4` Rainbow, `5` Breathing |
+| `0xFA` | Core Lighting color | `0` to `51` (13 by 4 OSD color grid, `0` is red) |
+
+### Standard VESA MCCS Controls
+
+| Code | Feature | Notes |
+| :--- | :--- | :--- |
+| `0x10` | Brightness | `0` to `100` (some picture modes and HDR lock writes) |
+| `0x12` | Contrast | `0` to `100` |
+| `0x14` | Color preset | Preset IDs are monitor-specific |
+| `0x16` / `0x18` / `0x1A` | RGB video gain | Red, green, and blue drive levels |
+| `0x87` | Sharpness | `0` to `100` |
+| `0xDC` | Display mode | Picture presets (Standard, Custom, game modes) |
+| `0x62` | Audio volume | `0` to `100` |
+| `0x8D` | Audio mute | Typically `0x01` mute, `0x02` unmute |
+| `0xD6` | Power mode | `0x01` on, `0x04` or `0x05` standby / off (monitor stops answering DDC in deep sleep) |
+| `0x04` | Factory reset | Write-only, wipes all OSD settings (skip when probing) |
 
 ## Troubleshooting
 

@@ -9,19 +9,22 @@
  *   A5 (SCL) -> HDMI Pin 15 (DDC SCL)  [with 4.7k pull-up to 5V]
  *   A4 (SDA) -> HDMI Pin 16 (DDC SDA)  [with 4.7k pull-up to 5V]
  *   GND      -> HDMI Pin 17 (DDC/CEC GND)
- *   5V       -> HDMI Pin 18 (+5V Power, spare port only!)
+ *   5V       -> HDMI Pin 18 (+5V Power, spare port only)
  *
  * Push Buttons (momentary switch between pin and GND, using INPUT_PULLUP):
  *   D4 -> DisplayPort (0x0F)
  *   D5 -> HDMI 1      (0x05, or 0x11 on some firmware revisions)
  *   D6 -> HDMI 2      (0x06, or 0x12 on some firmware revisions)
  *
- * Serial Monitor (115200 baud) discovery commands:
- *   r         -> Read current VCP 0x60 (Input Source) hex code
- *   p         -> Read current VCP 0xE2 (Samsung PBP Layout) hex code
- *   scan      -> Check I2C connectivity to EDID (0x50) and DDC/CI (0x37)
- *   <hex>     -> Send VCP 0x60 = <hex> (e.g. "0F", "05", "06", "11", "12")
- *   pbp <hex> -> Send VCP 0xE2 = <hex> (e.g. "pbp 00" single, "pbp 03" 50/50)
+ * Serial Monitor (115200 baud) commands:
+ *   r               -> Read current VCP 0x60 (Input Source)
+ *   p               -> Read current VCP 0xE2 (Samsung PBP Layout)
+ *   scan            -> Check I2C connectivity to EDID (0x50) and DDC/CI (0x37)
+ *   get <vcp>       -> Read any VCP code in hex (e.g. "get 10", "get 0xE2")
+ *   set <vcp> <val> -> Write a 16-bit hex value to any VCP code (e.g. "set E3 0110")
+ *   pbp <hex>       -> Shortcut for "set E2 <hex>" (e.g. "pbp 00", "pbp 03")
+ *   <hex>           -> Shortcut for "set 60 <hex>" (e.g. "0F", "05", "11")
+ *   help            -> Print available commands
  *
  * License: MIT
  */
@@ -71,7 +74,7 @@ SourceTrigger triggers[] = {
 
 static const uint8_t NUM_TRIGGERS = sizeof(triggers) / sizeof(triggers[0]);
 
-// --- Low-level DDC/CI helpers ---
+// Low-level DDC/CI helpers
 
 bool pingI2C(uint8_t addr) {
   Wire.beginTransmission(addr);
@@ -111,7 +114,7 @@ bool setVcp(uint8_t vcpCode, uint16_t value) {
 // VESA DDC/CI "Get VCP Feature" (Command 0x01)
 // Request: [0x6E] 0x51 0x82 0x01 <vcp> <xor_checksum>
 // Reply:   [0x6F] 0x6E 0x88 0x02 <rc> <vcp> <type> <mh> <ml> <sh> <sl> <chk>
-bool getVcp(uint8_t vcpCode, uint16_t& currentVal) {
+bool getVcp(uint8_t vcpCode, uint16_t& currentVal, uint16_t* maxVal = nullptr) {
   const uint8_t destWrite = (uint8_t)(I2C_ADDR_DDC_CI << 1); // 0x6E
   const uint8_t chk = destWrite ^ 0x51 ^ 0x82 ^ 0x01 ^ vcpCode;
 
@@ -164,8 +167,29 @@ bool getVcp(uint8_t vcpCode, uint16_t& currentVal) {
     return false;
   }
 
+  if (maxVal != nullptr) {
+    *maxVal = ((uint16_t)buf[6] << 8) | buf[7];
+  }
   currentVal = ((uint16_t)buf[8] << 8) | buf[9];
   return true;
+}
+
+// Formatting and parsing helpers
+
+void printHexByte(uint8_t val) {
+  Serial.print(F("0x"));
+  if (val < 0x10) Serial.print('0');
+  Serial.print(val, HEX);
+}
+
+void printHex16(uint16_t val) {
+  Serial.print(F("0x"));
+  if (val > 0xFF) {
+    if (val < 0x1000) Serial.print('0');
+  } else if (val < 0x10) {
+    Serial.print('0');
+  }
+  Serial.print(val, HEX);
 }
 
 void printBusStatus() {
@@ -175,10 +199,94 @@ void printBusStatus() {
   Serial.println(pingI2C(I2C_ADDR_DDC_CI) ? F("OK") : F("NOT FOUND"));
 }
 
-void printHex16(uint16_t val) {
-  Serial.print(F("0x"));
-  if (val < 0x10) Serial.print('0');
-  Serial.println(val, HEX);
+void printHelp() {
+  Serial.println(F("Commands:"));
+  Serial.println(F("  r               Read input source (VCP 0x60)"));
+  Serial.println(F("  p               Read PBP layout (VCP 0xE2)"));
+  Serial.println(F("  scan            Check EDID (0x50) and DDC/CI (0x37)"));
+  Serial.println(F("  get <vcp>       Read any VCP code in hex (e.g. get 10)"));
+  Serial.println(F("  set <vcp> <val> Write 16-bit hex value (e.g. set E3 0110)"));
+  Serial.println(F("  pbp <hex>       Shortcut for set E2 <hex>"));
+  Serial.println(F("  <hex>           Shortcut for set 60 <hex>"));
+  Serial.println(F("  help            Show this message"));
+}
+
+bool eqIgnoreCase(const char* a, const char* b) {
+  while (*a && *b) {
+    char ca = (*a >= 'A' && *a <= 'Z') ? (*a + ('a' - 'A')) : *a;
+    char cb = (*b >= 'A' && *b <= 'Z') ? (*b + ('a' - 'A')) : *b;
+    if (ca != cb) return false;
+    ++a;
+    ++b;
+  }
+  return *a == '\0' && *b == '\0';
+}
+
+bool nextToken(const char*& p, char* out, size_t outSize) {
+  while (*p == ' ' || *p == '\t' || *p == '\r' || *p == '\n') ++p;
+  if (*p == '\0') {
+    out[0] = '\0';
+    return false;
+  }
+  size_t i = 0;
+  while (*p && *p != ' ' && *p != '\t' && *p != '\r' && *p != '\n') {
+    if (i + 1 < outSize) {
+      out[i++] = *p;
+    }
+    ++p;
+  }
+  out[i] = '\0';
+  return true;
+}
+
+bool parseHexUint16(const char* str, uint16_t& out) {
+  if (str == nullptr || *str == '\0') return false;
+  if (str[0] == '0' && (str[1] == 'x' || str[1] == 'X')) {
+    str += 2;
+  }
+  if (*str == '\0') return false;
+
+  char* endPtr = nullptr;
+  unsigned long parsed = strtoul(str, &endPtr, 16);
+  if (endPtr == str || *endPtr != '\0' || parsed > 0xFFFFUL) {
+    return false;
+  }
+  out = (uint16_t)parsed;
+  return true;
+}
+
+bool parseHexByte(const char* str, uint8_t& out) {
+  uint16_t tmp = 0;
+  if (!parseHexUint16(str, tmp) || tmp > 0xFF) return false;
+  out = (uint8_t)tmp;
+  return true;
+}
+
+void readAndPrintVcp(uint8_t vcpCode) {
+  uint16_t cur = 0;
+  uint16_t maxVal = 0;
+  if (getVcp(vcpCode, cur, &maxVal)) {
+    Serial.print(F("VCP "));
+    printHexByte(vcpCode);
+    Serial.print(F(" = "));
+    printHex16(cur);
+    Serial.print(F(" (dec "));
+    Serial.print(cur);
+    Serial.print(F(", max "));
+    printHex16(maxVal);
+    Serial.print(F(" / "));
+    Serial.print(maxVal);
+    Serial.println(F(")"));
+  }
+}
+
+void writeAndPrintVcp(uint8_t vcpCode, uint16_t value) {
+  Serial.print(F("Setting VCP "));
+  printHexByte(vcpCode);
+  Serial.print(F(" -> "));
+  printHex16(value);
+  Serial.println();
+  setVcp(vcpCode, value);
 }
 
 void handleSerialCommand() {
@@ -188,31 +296,57 @@ void handleSerialCommand() {
   line.trim();
   if (line.length() == 0) return;
 
-  if (line.equalsIgnoreCase("r")) {
-    uint16_t val = 0;
-    if (getVcp(VCP_INPUT_SOURCE, val)) {
-      Serial.print(F("Current Input (VCP 0x60) = "));
-      printHex16(val);
-    }
-  } else if (line.equalsIgnoreCase("p")) {
-    uint16_t val = 0;
-    if (getVcp(VCP_SAMSUNG_PBP, val)) {
-      Serial.print(F("Current PBP Mode (VCP 0xE2) = "));
-      printHex16(val);
-    }
-  } else if (line.equalsIgnoreCase("scan")) {
+  const char* p = line.c_str();
+  char tok1[16];
+  char tok2[16];
+  char tok3[16];
+  char extra[8];
+
+  if (!nextToken(p, tok1, sizeof(tok1))) return;
+  const bool has2 = nextToken(p, tok2, sizeof(tok2));
+  const bool has3 = has2 ? nextToken(p, tok3, sizeof(tok3)) : false;
+  const bool hasExtra = has3 ? nextToken(p, extra, sizeof(extra)) : false;
+
+  if (eqIgnoreCase(tok1, "r") && !has2) {
+    readAndPrintVcp(VCP_INPUT_SOURCE);
+  } else if (eqIgnoreCase(tok1, "p") && !has2) {
+    readAndPrintVcp(VCP_SAMSUNG_PBP);
+  } else if (eqIgnoreCase(tok1, "scan") && !has2) {
     Serial.println(F("Scanning HDMI DDC bus..."));
     printBusStatus();
-  } else if (line.startsWith("pbp ") || line.startsWith("PBP ")) {
-    uint16_t val = (uint16_t)strtoul(line.c_str() + 4, nullptr, 16);
-    Serial.print(F("Setting PBP Mode (VCP 0xE2) -> "));
-    printHex16(val);
-    setVcp(VCP_SAMSUNG_PBP, val);
+  } else if ((eqIgnoreCase(tok1, "help") || eqIgnoreCase(tok1, "?")) && !has2) {
+    printHelp();
+  } else if (eqIgnoreCase(tok1, "get")) {
+    uint8_t vcp = 0;
+    if (!has2 || has3 || !parseHexByte(tok2, vcp)) {
+      Serial.println(F("Usage: get <vcp_hex>  (example: get 10)"));
+      return;
+    }
+    readAndPrintVcp(vcp);
+  } else if (eqIgnoreCase(tok1, "set")) {
+    uint8_t vcp = 0;
+    uint16_t val = 0;
+    if (!has2 || !has3 || hasExtra || !parseHexByte(tok2, vcp) || !parseHexUint16(tok3, val)) {
+      Serial.println(F("Usage: set <vcp_hex> <val_hex>  (example: set E3 0110)"));
+      return;
+    }
+    writeAndPrintVcp(vcp, val);
+  } else if (eqIgnoreCase(tok1, "pbp")) {
+    uint16_t val = 0;
+    if (!has2 || has3 || !parseHexUint16(tok2, val)) {
+      Serial.println(F("Usage: pbp <val_hex>  (example: pbp 03)"));
+      return;
+    }
+    writeAndPrintVcp(VCP_SAMSUNG_PBP, val);
+  } else if (!has2) {
+    uint16_t val = 0;
+    if (!parseHexUint16(tok1, val)) {
+      Serial.println(F("Unknown command. Type 'help' for usage."));
+      return;
+    }
+    writeAndPrintVcp(VCP_INPUT_SOURCE, val);
   } else {
-    uint16_t val = (uint16_t)strtoul(line.c_str(), nullptr, 16);
-    Serial.print(F("Setting Input Source (VCP 0x60) -> "));
-    printHex16(val);
-    setVcp(VCP_INPUT_SOURCE, val);
+    Serial.println(F("Unknown command. Type 'help' for usage."));
   }
 }
 
@@ -228,7 +362,7 @@ void setup() {
   Serial.println();
   Serial.println(F("=== Samsung Odyssey DDC/CI Input Switcher ==="));
   printBusStatus();
-  Serial.println(F("Commands: 'r' (read input), 'p' (read PBP), 'scan', '<hex>', 'pbp <hex>'"));
+  printHelp();
 }
 
 void loop() {
@@ -251,10 +385,11 @@ void loop() {
         Serial.print(t.pin);
         Serial.print(F("] -> "));
         Serial.print(t.label);
-        Serial.print(F(" (VCP 0x"));
-        Serial.print(t.vcpCode, HEX);
+        Serial.print(F(" (VCP "));
+        printHexByte(t.vcpCode);
         Serial.print(F(" = "));
         printHex16(t.value);
+        Serial.println(F(")"));
         setVcp(t.vcpCode, t.value);
       }
     }
