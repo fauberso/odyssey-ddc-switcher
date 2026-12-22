@@ -13,7 +13,7 @@ from pathlib import Path
 from xml.sax.saxutils import escape
 
 # Canvas dimensions
-W, H = 1320, 830
+W, H = 1320, 880
 
 # Breadboard geometry (half-size 30-column breadboard, 1 pitch = 0.1" = 24 px)
 P = 24
@@ -63,22 +63,31 @@ NANO_BOT_PINS = [
     "A5", "A6", "A7", "5V", "RST", "GND", "VIN",
 ]
 
-# HDMI Breakout board geometry (below breadboard)
-HDMI_X = 132
-HDMI_Y = 636
-HDMI_PIN_PITCH = 22
-HDMI_PIN1_X = HDMI_X + 60
-HDMI_PIN_Y = HDMI_Y + 28
-HDMI_W = 60 + 18 * HDMI_PIN_PITCH + 26
-HDMI_H = 124
+# 2x10 HDMI Type-A male breakout board geometry (below breadboard, plug pointing down)
+HDMI_X = 274
+HDMI_Y = 612
+HDMI_PIN_PITCH = 24
+HDMI_PIN0_X = HDMI_X + 35
+HDMI_ODD_Y = HDMI_Y + 32    # Top row (odd pins, left-to-right: 19, 17, 15 ... 1)
+HDMI_EVEN_Y = HDMI_Y + 56   # Bottom row (even pins, left-to-right: 20, 18, 16 ... 2)
+HDMI_W = 286
+HDMI_H = 148
 
 
 def cx(col: float) -> float:
     return COL1_X + (col - 1) * P
 
 
-def hdmi_pin_x(pin_num: int) -> float:
-    return HDMI_PIN1_X + (pin_num - 1) * HDMI_PIN_PITCH
+def hdmi_pin_pos(pin_num: int) -> tuple[float, float]:
+    """Returns (x, y) for pins 1..20 on the rotated 2x10 breakout (plug pointing down)."""
+    # Photo upright: top row 2,4..20 (near plug), bottom row 1,3..19 (Pin 1 bottom-left).
+    # Rotated 180 deg (plug pointing down):
+    #   top row (left->right):    19, 17, 15, 13, 11, 9, 7, 5, 3, 1
+    #   bottom row (left->right): 20, 18, 16, 14, 12, 10, 8, 6, 4, 2
+    col_idx = 9 - ((pin_num - 1) // 2)
+    px = HDMI_PIN0_X + col_idx * HDMI_PIN_PITCH
+    py = HDMI_ODD_Y if (pin_num % 2 == 1) else HDMI_EVEN_Y
+    return px, py
 
 
 def wire_path(points: list[tuple[float, float]], color: str, width: float = 4.6,
@@ -388,62 +397,96 @@ def draw_pushbutton(col_left: int, name: str, sublabel: str, cap_accent: str) ->
 
 
 def draw_hdmi_breakout() -> str:
-    """Draws an HDMI Type-A breakout board with Pins 1..19 and highlighted DDC pins 15..18."""
+    """
+    Draws the matte-black 2x10 HDMI Type-A male breakout board matching the user's photo,
+    oriented with the gold HDMI male plug pointing down toward the monitor:
+      - Top header row (left -> right):    19, 17, 15, 13, 11, 9, 7, 5, 3, 1 (square pad on 1)
+      - Bottom header row (left -> right): 20, 18, 16, 14, 12, 10, 8, 6, 4, 2
+    """
     g = ['<g id="hdmi-breakout">']
 
-    # Green breakout PCB
+    # Gold HDMI Type-A male plug protruding downward from the bottom center
+    plug_w = 114
+    plug_h = 68
+    plug_x = HDMI_X + (HDMI_W - plug_w) / 2.0
+    plug_y = HDMI_Y + HDMI_H - 8
     g.append(
-        f'<rect x="{HDMI_X}" y="{HDMI_Y}" width="{HDMI_W}" height="{HDMI_H}" rx="7" '
-        f'fill="#166534" stroke="#14532D" stroke-width="2" filter="url(#shadow)"/>'
+        f'<rect x="{plug_x:.1f}" y="{plug_y:.1f}" width="{plug_w}" height="{plug_h}" rx="3" '
+        f'fill="url(#goldPlugGrad)" stroke="#8A6920" stroke-width="1.6" filter="url(#shadow)"/>'
     )
+    g.append(f'<line x1="{plug_x + 2:.1f}" y1="{plug_y + 18:.1f}" x2="{plug_x + plug_w - 2:.1f}" y2="{plug_y + 18:.1f}" stroke="#A17B2B" stroke-width="1.3"/>')
+    g.append(f'<text x="{plug_x + plug_w / 2:.1f}" y="{plug_y + 44:.1f}" text-anchor="middle" font-size="10.5" font-weight="800" fill="#5C420E">HDMI Male</text>')
+
+    # Matte black PCB body
     g.append(
-        f'<rect x="{HDMI_X + 3}" y="{HDMI_Y + 3}" width="{HDMI_W - 6}" height="{HDMI_H - 6}" rx="5" '
-        f'fill="none" stroke="#4ADE80" stroke-width="0.9" opacity="0.45"/>'
-    )
-
-    # Metallic HDMI Type-A receptacle overhanging left edge
-    port_x = HDMI_X - 28
-    port_y = HDMI_Y + 26
-    port_w, port_h = 68, 72
-    g.append(
-        f'<rect x="{port_x}" y="{port_y}" width="{port_w}" height="{port_h}" rx="3" '
-        f'fill="url(#metalGrad)" stroke="#475569" stroke-width="1.6"/>'
-    )
-    g.append(f'<rect x="{port_x + 4}" y="{port_y + 12}" width="16" height="48" rx="2" fill="#1E293B"/>')
-    g.append(f'<text x="{port_x + 42}" y="{port_y + 40}" text-anchor="middle" font-size="10" font-weight="800" fill="#1E293B" transform="rotate(-90 {port_x + 42},{port_y + 40})">HDMI</text>')
-
-    # Cable arrow hint to the left
-    g.append(f'<text x="{port_x - 8}" y="{port_y + 26}" text-anchor="end" font-size="10.5" font-weight="700" fill="#0F172A">← To Spare</text>')
-    g.append(f'<text x="{port_x - 8}" y="{port_y + 40}" text-anchor="end" font-size="10.5" font-weight="700" fill="#0F172A">HDMI Port</text>')
-    g.append(f'<text x="{port_x - 8}" y="{port_y + 54}" text-anchor="end" font-size="9" font-weight="600" fill="#64748B">(Odyssey G95C)</text>')
-
-    # Silkscreen title
-    g.append(f'<text x="{HDMI_X + 54}" y="{HDMI_Y + 89}" font-size="13" font-weight="800" fill="#FFFFFF" letter-spacing="0.3">HDMI Type-A Breakout Board</text>')
-    g.append(f'<text x="{HDMI_X + 54}" y="{HDMI_Y + 107}" font-size="9.6" font-weight="600" fill="#BBF7D0">DDC/CI over I2C (Pins 15-18). Pin 13 (CEC) is unused.</text>')
-
-    # Highlight box around Pins 15..18
-    hl_x = hdmi_pin_x(15) - 12
-    hl_w = 3 * HDMI_PIN_PITCH + 24
-    g.append(
-        f'<rect x="{hl_x:.1f}" y="{HDMI_PIN_Y - 14:.1f}" width="{hl_w:.1f}" height="52" rx="5" '
-        f'fill="#FDE047" fill-opacity="0.16" stroke="#FDE047" stroke-width="1.4" stroke-dasharray="3,2"/>'
+        f'<rect x="{HDMI_X}" y="{HDMI_Y}" width="{HDMI_W}" height="{HDMI_H}" rx="4" '
+        f'fill="#161920" stroke="#090B0E" stroke-width="1.8" filter="url(#shadow)"/>'
     )
 
-    # Pin header strip (Pins 1..19)
-    pin_tags = {13: "CEC", 15: "SCL", 16: "SDA", 17: "GND", 18: "+5V", 19: "HPD"}
+    # Corner silver-ringed mounting holes (large upper, small lower on each side, matching photo)
+    for mx in (HDMI_X + 24, HDMI_X + HDMI_W - 24):
+        g.append(f'<circle cx="{mx:.1f}" cy="{HDMI_Y + 111:.1f}" r="9.2" fill="#F8FAFC" stroke="#CBD5E1" stroke-width="2.4"/>')
+        g.append(f'<circle cx="{mx:.1f}" cy="{HDMI_Y + 133:.1f}" r="5.8" fill="#F8FAFC" stroke="#CBD5E1" stroke-width="2.0"/>')
+
+    # Silver SMD connector anchor legs + row of HDMI solder pins at bottom center
+    for ax in (plug_x - 8, plug_x + plug_w + 1):
+        g.append(f'<rect x="{ax:.1f}" y="{HDMI_Y + HDMI_H - 22:.1f}" width="7" height="19" rx="1" fill="#CBD5E1" stroke="#64748B" stroke-width="0.8"/>')
+    for k in range(10):
+        sx = plug_x + 12 + k * 9.8
+        g.append(f'<rect x="{sx:.1f}" y="{HDMI_Y + HDMI_H - 20:.1f}" width="4.4" height="16" rx="0.8" fill="#CBD5E1" stroke="#64748B" stroke-width="0.6"/>')
+
+    # White silkscreen rectangle framing the 2x10 pin header
+    box_x = HDMI_PIN0_X - 13
+    box_w = 9 * HDMI_PIN_PITCH + 26
+    g.append(
+        f'<rect x="{box_x:.1f}" y="{HDMI_ODD_Y - 12:.1f}" width="{box_w:.1f}" height="48" rx="2" '
+        f'fill="none" stroke="#E2E8F0" stroke-width="1.4"/>'
+    )
+
+    # Dashed highlight box around DDC pins 15, 16, 17, 18
+    p17x, _ = hdmi_pin_pos(17)
+    p15x, _ = hdmi_pin_pos(15)
+    g.append(
+        f'<rect x="{p17x - 11:.1f}" y="{HDMI_ODD_Y - 11:.1f}" width="{(p15x - p17x) + 22:.1f}" height="46" rx="3" '
+        f'fill="#FDE047" fill-opacity="0.14" stroke="#FDE047" stroke-width="1.3" stroke-dasharray="3,2"/>'
+    )
+
+    # 20 through-hole pads (square pad on Pin 1) + crisp upright silkscreen numbers
     pin_colors = {15: "#F59E0B", 16: "#16A34A", 17: "#E2E8F0", 18: "#EF4444"}
-    for pin in range(1, 20):
-        px = hdmi_pin_x(pin)
-        py = HDMI_PIN_Y
+    for pin in range(1, 21):
+        px, py = hdmi_pin_pos(pin)
         is_used = pin in pin_colors
-        ring = pin_colors[pin] if is_used else "#D4AF37"
-        g.append(f'<circle cx="{px:.1f}" cy="{py:.1f}" r="5.8" fill="#0F172A" stroke="{ring}" stroke-width="{2.4 if is_used else 1.5}"/>')
-        g.append(f'<circle cx="{px:.1f}" cy="{py:.1f}" r="2.0" fill="#E2E8F0"/>')
-        num_fill = "#FEF08A" if is_used else "#DCFCE7"
-        g.append(f'<text x="{px:.1f}" y="{py + 18:.1f}" text-anchor="middle" font-size="8.4" font-weight="700" fill="{num_fill}">{pin}</text>')
-        if pin in pin_tags:
-            tag_fill = "#FFFFFF" if is_used else "#86EFAC"
-            g.append(f'<text x="{px:.1f}" y="{py + 30:.1f}" text-anchor="middle" font-size="7.6" font-weight="800" fill="{tag_fill}">{pin_tags[pin]}</text>')
+        ring = pin_colors[pin] if is_used else "#CBD5E1"
+        if pin == 1:
+            g.append(f'<rect x="{px - 6.2:.1f}" y="{py - 6.2:.1f}" width="12.4" height="12.4" rx="1" fill="#0F172A" stroke="{ring}" stroke-width="2.0"/>')
+        else:
+            g.append(f'<circle cx="{px:.1f}" cy="{py:.1f}" r="6.0" fill="#0F172A" stroke="{ring}" stroke-width="{2.5 if is_used else 1.8}"/>')
+        g.append(f'<circle cx="{px:.1f}" cy="{py:.1f}" r="2.3" fill="#475569"/>')
+
+        lbl_y = (HDMI_ODD_Y - 16) if (pin % 2 == 1) else (HDMI_EVEN_Y + 23)
+        lbl_fill = "#FEF08A" if is_used else "#E2E8F0"
+        g.append(f'<text x="{px:.1f}" y="{lbl_y:.1f}" text-anchor="middle" font-size="8.6" font-weight="800" fill="{lbl_fill}">{pin}</text>')
+
+    # Side callout next to the breakout board (cleanly to the right of the gold plug)
+    cx_note = HDMI_X + HDMI_W + 18
+    cy_note = HDMI_Y + 56
+    g.append(f'<text x="{cx_note}" y="{cy_note}" font-size="12" font-weight="800" fill="#0F172A">HDMI Breakout (2x10)</text>')
+    g.append(f'<text x="{cx_note}" y="{cy_note + 16}" font-size="9.5" font-weight="600" fill="#475569">Odd pins (19..1) on top row</text>')
+    g.append(f'<text x="{cx_note}" y="{cy_note + 29}" font-size="9.5" font-weight="600" fill="#475569">Even pins (20..2) on bottom row</text>')
+
+    # Compact color-coded pin key right beneath the board title
+    key_items = [
+        ("#F59E0B", "15: SCL"), ("#16A34A", "16: SDA"),
+        ("#1E293B", "17: GND"), ("#DC2626", "18: +5V"),
+    ]
+    for i, (col, txt) in enumerate(key_items):
+        kx = cx_note + (i % 2) * 86
+        ky = cy_note + 48 + (i // 2) * 16
+        g.append(f'<circle cx="{kx + 4}" cy="{ky - 3}" r="3.5" fill="{col}"/>')
+        g.append(f'<text x="{kx + 12}" y="{ky}" font-size="9.6" font-weight="700" fill="#1E293B">{txt}</text>')
+
+    # Direction label below gold plug
+    g.append(f'<text x="{plug_x + plug_w / 2:.1f}" y="{plug_y + plug_h + 15:.1f}" text-anchor="middle" font-size="9.8" font-weight="700" fill="#334155">↓ To Spare HDMI Port (Odyssey G95C)</text>')
 
     g.append("</g>")
     return "\n".join(g)
@@ -525,6 +568,12 @@ def build_svg() -> str:
     <stop offset="50%" stop-color="#CBD5E1"/>
     <stop offset="100%" stop-color="#94A3B8"/>
   </linearGradient>
+  <linearGradient id="goldPlugGrad" x1="0%" y1="0%" x2="100%" y2="0%">
+    <stop offset="0%" stop-color="#C6A150"/>
+    <stop offset="35%" stop-color="#F1D999"/>
+    <stop offset="68%" stop-color="#D7B260"/>
+    <stop offset="100%" stop-color="#B08939"/>
+  </linearGradient>
 </defs>""",
         # Clean light Fritzing canvas background
         f'<rect width="{W}" height="{H}" fill="#F8FAFC"/>',
@@ -543,13 +592,14 @@ def build_svg() -> str:
     parts.append(draw_vertical_resistor(10, ROW_Y["j"], Y_BOT_VCC, "R1"))
     parts.append(draw_vertical_resistor(11, ROW_Y["j"], Y_BOT_VCC, "R2"))
 
-    # Clean non-overlapping callout badge for R1 & R2 in open space to the left of the green wire
-    r_mid_y = (ROW_Y["j"] + Y_BOT_VCC) / 2.0 + 3.0
+    # Compact two-line callout badge cleanly inside the wire-free pocket cols 5.4..9.4
+    r_mid_y = (ROW_Y["j"] + Y_BOT_VCC) / 2.0 + 2.0
     parts.append(
         f'<g id="resistor-callout">'
-        f'<rect x="{cx(1.8):.1f}" y="{r_mid_y - 10:.1f}" width="142" height="21" rx="5" fill="#FFFBEB" stroke="#D97706" stroke-width="1.2"/>'
-        f'<text x="{cx(1.8) + 71:.1f}" y="{r_mid_y + 4.0:.1f}" text-anchor="middle" font-size="9.5" font-weight="700" fill="#92400E">R1, R2: 4.7 kΩ pull-ups</text>'
-        f'<line x1="{cx(1.8) + 142:.1f}" y1="{r_mid_y + 0.5:.1f}" x2="{cx(10) - 9:.1f}" y2="{r_mid_y + 0.5:.1f}" stroke="#D97706" stroke-width="1.2" stroke-dasharray="2.5,2"/>'
+        f'<rect x="{cx(5.4):.1f}" y="{r_mid_y - 14:.1f}" width="92" height="28" rx="5" fill="#FFFBEB" stroke="#D97706" stroke-width="1.2"/>'
+        f'<text x="{cx(5.4) + 46:.1f}" y="{r_mid_y - 2.5:.1f}" text-anchor="middle" font-size="8.6" font-weight="700" fill="#92400E">R1, R2:</text>'
+        f'<text x="{cx(5.4) + 46:.1f}" y="{r_mid_y + 9.5:.1f}" text-anchor="middle" font-size="8.6" font-weight="700" fill="#92400E">4.7 kΩ pull-ups</text>'
+        f'<line x1="{cx(5.4) + 92:.1f}" y1="{r_mid_y:.1f}" x2="{cx(10) - 8:.1f}" y2="{r_mid_y:.1f}" stroke="#D97706" stroke-width="1.2" stroke-dasharray="2.5,2"/>'
         f'</g>'
     )
 
@@ -607,48 +657,60 @@ def build_svg() -> str:
         (cx(28), ROW_Y["b"]),
     ], "#0891B2"))
 
-    # --- HDMI DDC/CI bus wires (breadboard -> HDMI Breakout Pins 15..18) ---
-    p15x = hdmi_pin_x(15)
-    p16x = hdmi_pin_x(16)
-    p17x = hdmi_pin_x(17)
-    p18x = hdmi_pin_x(18)
+    # --- HDMI DDC/CI bus wires (breadboard -> 2x10 HDMI Breakout Pins 15..18) ---
+    p15x, p15y = hdmi_pin_pos(15)
+    p16x, p16y = hdmi_pin_pos(16)
+    p17x, p17y = hdmi_pin_pos(17)
+    p18x, p18y = hdmi_pin_pos(18)
 
-    # Route SCL (Amber/Yellow) from Nano A5 (col 11, row h) right to col 12.5, down to Pin 15
+    # Top row entries (Pins 17 & 15) enter cleanly from ABOVE
+    # GND (Black): Bottom - rail (col 8) -> Pin 17 (top row)
+    wires.append(wire_path([
+        (cx(8), Y_BOT_GND),
+        (cx(8), BB_Y + BB_H + 16),
+        (p17x, BB_Y + BB_H + 16),
+        (p17x, p17y),
+    ], "#1E293B"))
+
+    # SCL (Amber): Nano A5 (col 11, row h) -> right to col 12.6 -> down -> left -> Pin 15 (top row)
     wires.append(wire_path([
         (cx(11), ROW_Y["h"]),
         (cx(12.6), ROW_Y["h"]),
-        (cx(12.6), BB_Y + BB_H + 38),
-        (p15x, BB_Y + BB_H + 38),
-        (p15x, HDMI_PIN_Y),
+        (cx(12.6), BB_Y + BB_H + 16),
+        (p15x, BB_Y + BB_H + 16),
+        (p15x, p15y),
     ], "#F59E0B"))
 
-    # Route SDA (Green) from Nano A4 (col 10, row i) left to col 8.6 (clear of R1), down to Pin 16
+    # Bottom row entries (Pins 18 & 16) wrap cleanly around left side of HDMI PCB and enter from BELOW
+    # +5V (Red): Bottom + rail (col 6) -> down left of PCB -> right below row 2 -> up into Pin 18
+    wires.append(wire_path([
+        (cx(6), Y_BOT_VCC),
+        (cx(6), HDMI_Y + 90),
+        (p18x, HDMI_Y + 90),
+        (p18x, p18y),
+    ], "#DC2626"))
+
+    # SDA (Green): Nano A4 (col 10, row i) -> left to col 5.0 -> down left of PCB -> right -> up into Pin 16
     wires.append(wire_path([
         (cx(10), ROW_Y["i"]),
-        (cx(8.6), ROW_Y["i"]),
-        (cx(8.6), BB_Y + BB_H + 56),
-        (p16x, BB_Y + BB_H + 56),
-        (p16x, HDMI_PIN_Y),
+        (cx(5.0), ROW_Y["i"]),
+        (cx(5.0), HDMI_Y + 102),
+        (p16x, HDMI_Y + 102),
+        (p16x, p16y),
     ], "#16A34A"))
-
-    # Route GND (Black) from bottom GND rail (col 17) -> Pin 17
-    wires.append(wire_path([
-        (cx(17), Y_BOT_GND),
-        (cx(17), BB_Y + BB_H + 38),
-        (p17x, BB_Y + BB_H + 38),
-        (p17x, HDMI_PIN_Y),
-    ], "#1E293B"))
-
-    # Route +5V (Red) from bottom +5V rail (col 18) -> Pin 18 (zero crossing with Black!)
-    wires.append(wire_path([
-        (cx(18), Y_BOT_VCC),
-        (cx(18), BB_Y + BB_H + 22),
-        (p18x, BB_Y + BB_H + 22),
-        (p18x, HDMI_PIN_Y),
-    ], "#DC2626"))
 
     wires.append("</g>")
     parts.append("\n".join(wires))
+
+    # Crisp dark badges over wire entries so HDMI pin numbers 15..18 remain 100% legible
+    lbl_overlay = ['<g id="hdmi-pin-badges">']
+    for pin in (15, 16, 17, 18):
+        px, _ = hdmi_pin_pos(pin)
+        ly = (HDMI_ODD_Y - 16) if (pin % 2 == 1) else (HDMI_EVEN_Y + 23)
+        lbl_overlay.append(f'<rect x="{px - 8.5:.1f}" y="{ly - 8.5:.1f}" width="17" height="11" rx="2.5" fill="#161920"/>')
+        lbl_overlay.append(f'<text x="{px:.1f}" y="{ly:.1f}" text-anchor="middle" font-size="8.6" font-weight="800" fill="#FEF08A">{pin}</text>')
+    lbl_overlay.append("</g>")
+    parts.append("\n".join(lbl_overlay))
 
     # 5. Legend & BOM cards on the right
     parts.append(draw_legend())

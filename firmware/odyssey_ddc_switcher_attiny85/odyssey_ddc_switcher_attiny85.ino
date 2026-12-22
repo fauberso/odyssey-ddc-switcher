@@ -1,27 +1,26 @@
 /*
- * Samsung Odyssey G95C / Neo G95NC Hardware Input Switcher (ATtiny85 Variant)
+ * Samsung Odyssey G95C / Neo G95NC Hardware Input Switcher (Digispark ATtiny85)
  *
- * Uses a bare ATtiny85 (DIP-8) + HDMI breakout board plugged into a spare HDMI
- * port to switch monitor inputs via VESA DDC/CI (I2C @ 0x37) with 3 push
- * buttons. Implements a small open-drain bit-banged I2C master on the standard
- * USI pins (PB0 SDA, PB2 SCL) with clock-stretching support, so no external I2C
- * library (Wire / TinyWireM) is required across ATTinyCore or damellis/attiny.
+ * Uses a Digispark ATtiny85 Rev 3 board + HDMI breakout board plugged into a
+ * spare HDMI port to switch monitor inputs via VESA DDC/CI (I2C @ 0x37) with
+ * 3 push buttons. Implements a small open-drain bit-banged I2C master on P0
+ * (SDA) and P2 (SCL) with clock-stretching support, so no external I2C library
+ * (TinyWireM / Wire) is required.
  *
- * ATtiny85 (DIP-8) Pinout:
- *   Pin 1 (PB5 / RESET) -> Unused (keep as RESET so the chip stays programmable)
- *   Pin 2 (PB3)         -> Push Button 2 -> GND (HDMI 1)
- *   Pin 3 (PB4)         -> Push Button 3 -> GND (HDMI 2)
- *   Pin 4 (GND)         -> Common GND (5V supply, buttons, HDMI Pin 17)
- *   Pin 5 (PB0 / SDA)   -> HDMI Pin 16 (DDC SDA) [with 4.7k pull-up to 5V]
- *   Pin 6 (PB1)         -> Push Button 1 -> GND (DisplayPort)
- *   Pin 7 (PB2 / SCL)   -> HDMI Pin 15 (DDC SCL) [with 4.7k pull-up to 5V]
- *   Pin 8 (VCC)         -> 5V supply (+ 0.1 uF decoupling cap to GND, HDMI Pin 18)
+ * Digispark ATtiny85 Rev 3 Pinout:
+ *   5V  -> Bottom +5V rail (+ HDMI Pin 18, spare port only)
+ *   GND -> Bottom GND rail (+ HDMI Pin 17)
+ *   P0  -> HDMI Pin 16 (DDC SDA) [with 4.7k pull-up R1 to 5V]
+ *   P1  -> Button 1 -> 5V (DisplayPort, active-HIGH with 10k pull-down R3 to GND;
+ *          wired active-HIGH because Digispark's onboard LED pulls P1 toward GND)
+ *   P2  -> HDMI Pin 15 (DDC SCL) [with 4.7k pull-up R2 to 5V]
+ *   P3  -> Button 2 -> GND (HDMI 1, active-LOW using INPUT_PULLUP)
+ *   P4  -> Button 3 -> GND (HDMI 2, active-LOW using INPUT_PULLUP)
+ *   P5  -> Unused (RESET on most Rev 3 clones)
  *
- * Arduino IDE settings (ATTinyCore recommended):
- *   Board : ATtiny25/45/85 (No bootloader)
- *   Chip  : ATtiny85
- *   Clock : 8 MHz (internal) -> run "Burn Bootloader" once on a fresh chip
- *           (or select "1 MHz (internal)" for an untouched factory chip)
+ * Arduino IDE settings (ATTinyCore or Digistump AVR Boards):
+ *   ATTinyCore : ATtiny85 (Micronucleus / DigiSpark), 16 MHz
+ *   Digistump  : Digispark (Default - 16.5mhz)
  *
  * License: MIT
  */
@@ -41,12 +40,12 @@ static const uint16_t VAL_HDMI2 = 0x06;
 #endif
 static const uint16_t VAL_DP = 0x0F;
 
-// ATtiny85 Arduino pin numbers (matching PB0..PB4)
-static const uint8_t PIN_SDA       = 0; // DIP-8 Pin 5 (PB0)
-static const uint8_t PIN_BTN_DP    = 1; // DIP-8 Pin 6 (PB1)
-static const uint8_t PIN_SCL       = 2; // DIP-8 Pin 7 (PB2)
-static const uint8_t PIN_BTN_HDMI1 = 3; // DIP-8 Pin 2 (PB3)
-static const uint8_t PIN_BTN_HDMI2 = 4; // DIP-8 Pin 3 (PB4)
+// Digispark ATtiny85 pin numbers (P0..P4)
+static const uint8_t PIN_SDA       = 0; // P0 (PB0)
+static const uint8_t PIN_BTN_DP    = 1; // P1 (PB1, active-HIGH due to onboard LED)
+static const uint8_t PIN_SCL       = 2; // P2 (PB2)
+static const uint8_t PIN_BTN_HDMI1 = 3; // P3 (PB3, active-LOW)
+static const uint8_t PIN_BTN_HDMI2 = 4; // P4 (PB4, active-LOW)
 
 // DDC/CI constants
 static const uint8_t I2C_ADDR_DDC_CI  = 0x37; // 7-bit address (write byte 0x6E)
@@ -54,12 +53,13 @@ static const uint8_t VCP_INPUT_SOURCE = 0x60;
 static const uint8_t VCP_SAMSUNG_PBP  = 0xE2;
 
 // Timing constants
-static const uint8_t  I2C_HALF_DELAY_US = 12; // ~40 kHz at matched CPU clock
+static const uint8_t  I2C_HALF_DELAY_US = 12; // ~40 kHz
 static const uint32_t DEBOUNCE_MS       = 60;
 static const uint8_t  MAX_TX_ATTEMPTS   = 2;
 
 struct SourceTrigger {
   uint8_t pin;
+  bool activeLow;     // true: button to GND (INPUT_PULLUP); false: button to 5V + 10k pull-down (INPUT)
   uint8_t vcpCode;
   uint16_t value;
   bool lastReading;
@@ -69,9 +69,9 @@ struct SourceTrigger {
 
 // Reassign any button to HDMI 3 (0x01 / 0x13) or PBP (VCP_SAMSUNG_PBP, 0x03) if needed.
 SourceTrigger triggers[] = {
-  { PIN_BTN_DP,    VCP_INPUT_SOURCE, VAL_DP,    HIGH, HIGH, 0 },
-  { PIN_BTN_HDMI1, VCP_INPUT_SOURCE, VAL_HDMI1, HIGH, HIGH, 0 },
-  { PIN_BTN_HDMI2, VCP_INPUT_SOURCE, VAL_HDMI2, HIGH, HIGH, 0 },
+  { PIN_BTN_DP,    false, VCP_INPUT_SOURCE, VAL_DP,    LOW,  LOW,  0 },
+  { PIN_BTN_HDMI1, true,  VCP_INPUT_SOURCE, VAL_HDMI1, HIGH, HIGH, 0 },
+  { PIN_BTN_HDMI2, true,  VCP_INPUT_SOURCE, VAL_HDMI2, HIGH, HIGH, 0 },
 };
 
 static const uint8_t NUM_TRIGGERS = sizeof(triggers) / sizeof(triggers[0]);
@@ -198,7 +198,7 @@ bool setVcp(uint8_t vcpCode, uint16_t value) {
 void setup() {
   i2cInit();
   for (uint8_t i = 0; i < NUM_TRIGGERS; ++i) {
-    pinMode(triggers[i].pin, INPUT_PULLUP);
+    pinMode(triggers[i].pin, triggers[i].activeLow ? INPUT_PULLUP : INPUT);
   }
   // Give the monitor's DDC interface a moment to settle on power-up
   delay(200);
@@ -209,7 +209,7 @@ void loop() {
 
   for (uint8_t i = 0; i < NUM_TRIGGERS; ++i) {
     SourceTrigger& t = triggers[i];
-    const bool reading = digitalRead(t.pin);
+    const bool reading = (digitalRead(t.pin) == HIGH);
 
     if (reading != t.lastReading) {
       t.lastChangeMs = now;
@@ -218,7 +218,8 @@ void loop() {
 
     if ((now - t.lastChangeMs) >= DEBOUNCE_MS && reading != t.stableState) {
       t.stableState = reading;
-      if (t.stableState == LOW) {
+      const bool pressed = t.activeLow ? !t.stableState : t.stableState;
+      if (pressed) {
         setVcp(t.vcpCode, t.value);
       }
     }

@@ -1,7 +1,8 @@
 #!/usr/bin/env python3
 """
 Generates a Fritzing-style breadboard wiring diagram (SVG) for the
-Samsung Odyssey G95C / Neo G95NC DDC/CI Input Switcher using an ATtiny85 (DIP-8).
+Samsung Odyssey G95C / Neo G95NC DDC/CI Input Switcher using a
+Digispark ATtiny85 Rev 3 board.
 
 Usage:
     python3 docs/generate_diagram_attiny85.py
@@ -12,33 +13,33 @@ Usage:
 from pathlib import Path
 from xml.sax.saxutils import escape
 
-# Canvas dimensions
-W, H = 1360, 854
+# Canvas dimensions (matches Arduino Nano diagram width for README consistency)
+W, H = 1320, 906
 
 # Breadboard geometry (half-size 30-column breadboard, 1 pitch = 0.1" = 24 px)
 P = 24
-BB_X = 136
-BB_Y = 118
+BB_X = 96
+BB_Y = 126
 COLS = 30
 COL1_X = BB_X + 42
 
 # Vertical layout of breadboard rows
 Y_TOP_GND = BB_Y + 24
 Y_TOP_VCC = Y_TOP_GND + P
-Y_A = Y_TOP_VCC + 54  # Generous top gap so R1 & R2 (4.7k pull-ups) sit cleanly here
+Y_A = Y_TOP_VCC + 36
 ROW_Y = {
     "a": Y_A + 0 * P,
     "b": Y_A + 1 * P,
     "c": Y_A + 2 * P,
     "d": Y_A + 3 * P,
-    "e": Y_A + 4 * P,  # ATtiny85 TOP pins (8..5) & button TOP legs
-    "f": Y_A + 7 * P,  # ATtiny85 BOTTOM pins (1..4) & button BOTTOM legs (0.3" ravine)
+    "e": Y_A + 4 * P,  # Tactile button TOP legs
+    "f": Y_A + 7 * P,  # Digispark P0..P5 header & button BOTTOM legs (0.3" ravine)
     "g": Y_A + 8 * P,
     "h": Y_A + 9 * P,
     "i": Y_A + 10 * P,
     "j": Y_A + 11 * P,
 }
-Y_BOT_VCC = ROW_Y["j"] + 36
+Y_BOT_VCC = ROW_Y["j"] + 54  # Generous bottom gap for R1, R2 (4.7k) and R3 (10k)
 Y_BOT_GND = Y_BOT_VCC + P
 BB_W = 42 * 2 + (COLS - 1) * P
 BB_H = (Y_BOT_GND + 24) - BB_Y
@@ -52,25 +53,30 @@ RAIL_COLS = [
     26, 27, 28, 29, 30,
 ]
 
-# ATtiny85 DIP-8 sits across cols 11..14, straddling rows e and f (notch on LEFT)
-MCU_COL_START = 11
+# Digispark P0..P5 horizontal header plugs into row f, cols 9..14
+DIGI_COL_START = 9
 
-# HDMI Breakout board geometry (below breadboard)
-HDMI_X = 172
-HDMI_Y = 662
-HDMI_PIN_PITCH = 22
-HDMI_PIN1_X = HDMI_X + 60
-HDMI_PIN_Y = HDMI_Y + 28
-HDMI_W = 60 + 18 * HDMI_PIN_PITCH + 26
-HDMI_H = 124
+# 2x10 HDMI Type-A male breakout board geometry (below breadboard, plug pointing down)
+HDMI_X = 274
+HDMI_Y = 638
+HDMI_PIN_PITCH = 24
+HDMI_PIN0_X = HDMI_X + 35
+HDMI_ODD_Y = HDMI_Y + 32    # Top row (odd pins, left-to-right: 19, 17, 15 ... 1)
+HDMI_EVEN_Y = HDMI_Y + 56   # Bottom row (even pins, left-to-right: 20, 18, 16 ... 2)
+HDMI_W = 286
+HDMI_H = 148
 
 
 def cx(col: float) -> float:
     return COL1_X + (col - 1) * P
 
 
-def hdmi_pin_x(pin_num: int) -> float:
-    return HDMI_PIN1_X + (pin_num - 1) * HDMI_PIN_PITCH
+def hdmi_pin_pos(pin_num: int) -> tuple[float, float]:
+    """Returns (x, y) for pins 1..20 on the rotated 2x10 breakout (plug pointing down)."""
+    col_idx = 9 - ((pin_num - 1) // 2)
+    px = HDMI_PIN0_X + col_idx * HDMI_PIN_PITCH
+    py = HDMI_ODD_Y if (pin_num % 2 == 1) else HDMI_EVEN_Y
+    return px, py
 
 
 def wire_path(points: list[tuple[float, float]], color: str, width: float = 4.6,
@@ -170,144 +176,177 @@ def draw_breadboard() -> str:
     return "\n".join(g)
 
 
-def draw_usb_power_module() -> tuple[str, tuple[float, float], tuple[float, float]]:
-    """Draws a compact 5V USB power breakout to the left of the breadboard."""
-    ux = 22
-    uy = BB_Y + 6
-    uw = 92
-    uh = 86
-    g = ['<g id="usb-power">']
-    g.append(
-        f'<rect x="{ux}" y="{uy}" width="{uw}" height="{uh}" rx="6" '
-        f'fill="#B91C1C" stroke="#7F1D1D" stroke-width="1.8" filter="url(#shadow)"/>'
-    )
-    # Metallic USB connector on left side
-    g.append(f'<rect x="{ux - 10}" y="{uy + 20}" width="22" height="44" rx="2" fill="url(#metalGrad)" stroke="#475569" stroke-width="1.4"/>')
-    g.append(f'<rect x="{ux - 8}" y="{uy + 26}" width="7" height="32" rx="1" fill="#1E293B"/>')
-    g.append(f'<text x="{ux + 42}" y="{uy + 74}" text-anchor="middle" font-size="9.5" font-weight="800" fill="#FFFFFF">5V USB Power</text>')
+def draw_digispark() -> tuple[str, tuple[float, float], tuple[float, float]]:
+    """
+    Draws an authentic Digispark ATtiny85 Rev 3 board matching the user's photo:
+    - Matte black PCB with integrated gold-finger USB-A tongue pointing UP
+    - Left vertical 3-pin power header (5V, GND, VIN)
+    - 78M05 5V regulator + SOIC-8 ATMEL TINY85 + SMD LED/diode
+    - Bottom horizontal 6-pin header (P0..P5) plugged into breadboard row f, cols 9..14
+    Returns (svg_markup, pad_5v_xy, pad_gnd_xy).
+    """
+    p0_x = cx(DIGI_COL_START)
+    p5_x = cx(DIGI_COL_START + 5)
+    mid_x = (p0_x + p5_x) / 2.0
 
-    # Output pads on right edge aligned with top rails
-    pad_x = ux + uw - 12
-    gnd_y = Y_TOP_GND
-    vcc_y = Y_TOP_VCC
-    g.append(f'<circle cx="{pad_x}" cy="{gnd_y}" r="4.8" fill="#0F172A" stroke="#CBD5E1" stroke-width="1.8"/>')
-    g.append(f'<circle cx="{pad_x}" cy="{vcc_y}" r="4.8" fill="#0F172A" stroke="#FDE047" stroke-width="1.8"/>')
-    g.append(f'<text x="{pad_x - 10}" y="{gnd_y + 3}" text-anchor="end" font-size="8.2" font-weight="800" fill="#FFFFFF">GND</text>')
-    g.append(f'<text x="{pad_x - 10}" y="{vcc_y + 3}" text-anchor="end" font-size="8.2" font-weight="800" fill="#FEF08A">+5V</text>')
-
-    # Caption below USB power block
-    g.append(f'<text x="{ux + uw / 2:.1f}" y="{uy + uh + 16}" text-anchor="middle" font-size="9" font-weight="700" fill="#334155">Monitor USB Hub</text>')
-    g.append(f'<text x="{ux + uw / 2:.1f}" y="{uy + uh + 28}" text-anchor="middle" font-size="8.5" font-weight="500" fill="#64748B">or 5V Charger</text>')
-    g.append("</g>")
-    return "\n".join(g), (pad_x, vcc_y), (pad_x, gnd_y)
-
-
-def draw_attiny85() -> str:
-    """Draws an authentic Fritzing-style ATtiny85 DIP-8 IC straddling rows e and f, cols 11..14."""
-    x_left = cx(MCU_COL_START) - 14
-    x_right = cx(MCU_COL_START + 3) + 14
-    y_e = ROW_Y["e"]
-    y_f = ROW_Y["f"]
-    body_y1 = y_e + 7
-    body_y2 = y_f - 7
-    bw = x_right - x_left
+    # Main black square body
+    body_x1 = p0_x - 30.0
+    body_x2 = p5_x + 16.0
+    body_y2 = ROW_Y["f"] + 13.0
+    body_y1 = ROW_Y["a"] - 14.0
+    bw = body_x2 - body_x1
     bh = body_y2 - body_y1
-    mid_x = (x_left + x_right) / 2.0
-    mid_y = (body_y1 + body_y2) / 2.0
 
-    g = ['<g id="attiny85">']
+    # Integrated PCB USB-A tongue protruding from top edge
+    usb_w = 104.0
+    usb_h = 84.0
+    usb_x1 = mid_x - usb_w / 2.0 - 4.0
+    usb_y1 = body_y1 - usb_h + 2.0
 
-    # 8 metallic DIP legs plugging into rows e and f
-    top_pins = [(8, "VCC", "#EF4444"), (7, "SCL", "#F59E0B"), (6, "PB1", "#3B82F6"), (5, "SDA", "#22C55E")]
-    bot_pins = [(1, "RST", "#94A3B8"), (2, "PB3", "#A855F7"), (3, "PB4", "#06B6D4"), (4, "GND", "#94A3B8")]
+    g = ['<g id="digispark-rev3">']
 
-    for idx in range(4):
-        px = cx(MCU_COL_START + idx)
-        # Top leg
-        g.append(f'<rect x="{px - 4.2:.1f}" y="{y_e - 2:.1f}" width="8.4" height="12" rx="1" fill="#CBD5E1" stroke="#64748B" stroke-width="1"/>')
-        g.append(f'<circle cx="{px:.1f}" cy="{y_e:.1f}" r="2.6" fill="#475569"/>')
-        # Bottom leg
-        g.append(f'<rect x="{px - 4.2:.1f}" y="{y_f - 10:.1f}" width="8.4" height="12" rx="1" fill="#CBD5E1" stroke="#64748B" stroke-width="1"/>')
-        g.append(f'<circle cx="{px:.1f}" cy="{y_f:.1f}" r="2.6" fill="#475569"/>')
-
-    # Matte dark-gray DIP-8 epoxy body
-    g.append(
-        f'<rect x="{x_left:.1f}" y="{body_y1:.1f}" width="{bw:.1f}" height="{bh:.1f}" rx="4" '
-        f'fill="#1E293B" stroke="#0F172A" stroke-width="1.8" filter="url(#shadow)"/>'
+    # Single silhouette path (USB tongue + main body) with drop shadow
+    path_d = (
+        f"M {usb_x1:.1f} {usb_y1 + 3:.1f} "
+        f"Q {usb_x1:.1f} {usb_y1:.1f} {usb_x1 + 3:.1f} {usb_y1:.1f} "
+        f"L {usb_x1 + usb_w - 3:.1f} {usb_y1:.1f} "
+        f"Q {usb_x1 + usb_w:.1f} {usb_y1:.1f} {usb_x1 + usb_w:.1f} {usb_y1 + 3:.1f} "
+        f"L {usb_x1 + usb_w:.1f} {body_y1:.1f} "
+        f"L {body_x2 - 4:.1f} {body_y1:.1f} "
+        f"Q {body_x2:.1f} {body_y1:.1f} {body_x2:.1f} {body_y1 + 4:.1f} "
+        f"L {body_x2:.1f} {body_y2 - 4:.1f} "
+        f"Q {body_x2:.1f} {body_y2:.1f} {body_x2 - 4:.1f} {body_y2:.1f} "
+        f"L {body_x1 + 4:.1f} {body_y2:.1f} "
+        f"Q {body_x1:.1f} {body_y2:.1f} {body_x1:.1f} {body_y2 - 4:.1f} "
+        f"L {body_x1:.1f} {body_y1 + 4:.1f} "
+        f"Q {body_x1:.1f} {body_y1:.1f} {body_x1 + 4:.1f} {body_y1:.1f} "
+        f"L {usb_x1:.1f} {body_y1:.1f} Z"
     )
-    # Beveled inner top face
+    g.append(f'<path d="{path_d}" fill="#171A21" stroke="#090B0E" stroke-width="1.8" filter="url(#shadow)"/>')
+
+    # USB-A tongue: 4 gold PCB contact fingers (outer two longer, inner two shorter)
+    finger_specs = [
+        (usb_x1 + 17, usb_y1 + 10, 12, 66),   # Left outer (5V)
+        (usb_x1 + 38, usb_y1 + 18, 10, 58),   # Left inner (D-)
+        (usb_x1 + 56, usb_y1 + 18, 10, 58),   # Right inner (D+)
+        (usb_x1 + 75, usb_y1 + 10, 12, 66),   # Right outer (GND)
+    ]
+    for fx, fy, fw, fh in finger_specs:
+        g.append(f'<rect x="{fx:.1f}" y="{fy:.1f}" width="{fw}" height="{fh}" rx="1" fill="url(#goldGrad)" stroke="#8A6920" stroke-width="0.7"/>')
+    # Small via below inner fingers
+    g.append(f'<circle cx="{usb_x1 + 52:.1f}" cy="{usb_y1 + 80:.1f}" r="2.6" fill="#0F172A" stroke="#C59B38" stroke-width="1.1"/>')
+
+    # Silkscreen on USB tongue ("rev3" at top, "Digispark" along right edge)
+    g.append(f'<text x="{usb_x1 + usb_w / 2:.1f}" y="{usb_y1 + 12:.1f}" text-anchor="middle" font-size="8.2" font-weight="700" fill="#E2E8F0">rev3</text>')
     g.append(
-        f'<rect x="{x_left + 4:.1f}" y="{body_y1 + 4:.1f}" width="{bw - 8:.1f}" height="{bh - 8:.1f}" rx="2" '
-        f'fill="#273449" stroke="#334155" stroke-width="0.9"/>'
+        f'<text x="{usb_x1 + usb_w - 7:.1f}" y="{usb_y1 + 43:.1f}" text-anchor="middle" '
+        f'font-size="8.6" font-weight="800" fill="#F8FAFC" '
+        f'transform="rotate(90 {usb_x1 + usb_w - 7:.1f},{usb_y1 + 43:.1f})">Digispark</text>'
     )
-    # Semicircular orientation notch on the LEFT edge
+    # Callout badge cleanly ABOVE the breadboard top border (zero overlap with top rail holes)
+    cb_x = usb_x1 + usb_w + 14.0
+    cb_y = usb_y1 + 2.0
     g.append(
-        f'<path d="M {x_left:.1f} {mid_y - 9:.1f} A 9 9 0 0 1 {x_left:.1f} {mid_y + 9:.1f} Z" '
-        f'fill="#0F172A" stroke="#475569" stroke-width="1"/>'
+        f'<rect x="{cb_x:.1f}" y="{cb_y:.1f}" width="176" height="32" rx="6" '
+        f'fill="#FFFFFF" stroke="#CBD5E1" stroke-width="1.3" filter="url(#shadow)"/>'
     )
-    # Pin 1 dimple tucked cleanly near left edge below notch
-    g.append(f'<circle cx="{x_left + 7:.1f}" cy="{body_y2 - 8:.1f}" r="2.6" fill="#0F172A" stroke="#94A3B8" stroke-width="0.9"/>')
+    g.append(f'<text x="{cb_x + 10:.1f}" y="{cb_y + 13:.1f}" font-size="9.2" font-weight="800" fill="#0F172A">← Integrated USB-A</text>')
+    g.append(f'<text x="{cb_x + 10:.1f}" y="{cb_y + 25:.1f}" font-size="8.2" font-weight="500" fill="#475569">Micronucleus upload / power-only 5V</text>')
 
-    # Laser-etched IC markings
-    g.append(f'<text x="{mid_x + 4:.1f}" y="{mid_y + 3.5:.1f}" text-anchor="middle" font-size="10.5" font-weight="800" fill="#E2E8F0" letter-spacing="0.4">ATtiny85</text>')
+    # Left vertical 3-pin power header (5V, GND, VIN) with white silkscreen frame
+    pwr_x = body_x1 + 15.0
+    pwr_5v_y = body_y1 + 26.0
+    pwr_gnd_y = body_y1 + 50.0
+    pwr_vin_y = body_y1 + 74.0
+    g.append(
+        f'<rect x="{pwr_x - 10:.1f}" y="{pwr_5v_y - 11:.1f}" width="20" height="70" rx="5" '
+        f'fill="none" stroke="#E2E8F0" stroke-width="1.3"/>'
+    )
+    pwr_pads = [
+        (pwr_5v_y, "5V", "#EF4444"),
+        (pwr_gnd_y, "GND", "#94A3B8"),
+        (pwr_vin_y, "VIN", "#D4AF37"),
+    ]
+    for py, lbl, ring in pwr_pads:
+        g.append(f'<circle cx="{pwr_x:.1f}" cy="{py:.1f}" r="5.6" fill="#0F172A" stroke="{ring}" stroke-width="2.1"/>')
+        g.append(f'<circle cx="{pwr_x:.1f}" cy="{py:.1f}" r="2.2" fill="#E2E8F0"/>')
+        g.append(f'<text x="{pwr_x + 14:.1f}" y="{py + 3:.1f}" font-size="7.6" font-weight="800" fill="#F8FAFC">{lbl}</text>')
 
-    # Stacked crisp pin number + short function label inside top & bottom edges (well spaced inside 24 px cols)
-    for idx, (pnum, lbl, accent) in enumerate(top_pins):
-        px = cx(MCU_COL_START + idx)
-        g.append(f'<text x="{px:.1f}" y="{body_y1 + 10:.1f}" text-anchor="middle" font-size="6.6" font-weight="700" fill="#94A3B8">{pnum}</text>')
-        g.append(f'<text x="{px:.1f}" y="{body_y1 + 18:.1f}" text-anchor="middle" font-size="6.8" font-weight="800" fill="{accent}">{lbl}</text>')
+    # 78M05 5V voltage regulator (center-left, matching photo!)
+    reg_x = body_x1 + 52.0
+    reg_y = body_y1 + 16.0
+    # Silver DPAK heatsink tab at top
+    g.append(f'<rect x="{reg_x + 6:.1f}" y="{reg_y:.1f}" width="38" height="12" rx="1.5" fill="url(#metalGrad)" stroke="#64748B" stroke-width="0.9"/>')
+    # Regulator black body
+    g.append(f'<rect x="{reg_x:.1f}" y="{reg_y + 10:.1f}" width="50" height="44" rx="2" fill="#0F172A" stroke="#334155" stroke-width="1.1"/>')
+    g.append(f'<text x="{reg_x + 25:.1f}" y="{reg_y + 34:.1f}" text-anchor="middle" font-size="8.2" font-weight="700" fill="#94A3B8">78M05</text>')
+    # Regulator bottom leads
+    for lx in (reg_x + 9, reg_x + 41):
+        g.append(f'<rect x="{lx - 2.5:.1f}" y="{reg_y + 54:.1f}" width="5" height="16" fill="#CBD5E1" stroke="#64748B" stroke-width="0.7"/>')
+    # Tiny SMD decoupling caps beneath 78M05
+    g.append(f'<rect x="{reg_x + 19:.1f}" y="{reg_y + 59:.1f}" width="12" height="7" rx="1" fill="#A16207" stroke="#CBD5E1" stroke-width="1.2"/>')
 
-    for idx, (pnum, lbl, accent) in enumerate(bot_pins):
-        px = cx(MCU_COL_START + idx)
-        g.append(f'<text x="{px:.1f}" y="{body_y2 - 12:.1f}" text-anchor="middle" font-size="6.8" font-weight="800" fill="{accent}">{lbl}</text>')
-        g.append(f'<text x="{px:.1f}" y="{body_y2 - 4:.1f}" text-anchor="middle" font-size="6.6" font-weight="700" fill="#94A3B8">{pnum}</text>')
+    # SOIC-8 ATMEL TINY85 IC (right side, matching photo!)
+    ic_x = body_x2 - 54.0
+    ic_y = body_y1 + 42.0
+    ic_w = 44.0
+    ic_h = 38.0
+    for k in range(4):
+        pin_x = ic_x + 6.5 + k * 10.3
+        g.append(f'<rect x="{pin_x - 2:.1f}" y="{ic_y - 7:.1f}" width="4" height="{ic_h + 14:.1f}" fill="#CBD5E1"/>')
+    g.append(f'<rect x="{ic_x:.1f}" y="{ic_y:.1f}" width="{ic_w:.1f}" height="{ic_h:.1f}" rx="2" fill="#0F172A" stroke="#334155" stroke-width="1.1"/>')
+    g.append(f'<text x="{ic_x + ic_w / 2:.1f}" y="{ic_y + 17:.1f}" text-anchor="middle" font-size="7.0" font-weight="700" fill="#94A3B8">ATMEL</text>')
+    g.append(f'<text x="{ic_x + ic_w / 2:.1f}" y="{ic_y + 27:.1f}" text-anchor="middle" font-size="7.4" font-weight="800" fill="#CBD5E1">TINY85</text>')
+
+    # Tiny SMD status LEDs (PWR + P1 LED) and Schottky diode near bottom-left
+    g.append(f'<rect x="{body_x1 + 10:.1f}" y="{body_y1 + 98:.1f}" width="11" height="7" rx="1" fill="#F8FAFC" stroke="#94A3B8" stroke-width="0.7"/>')
+    g.append(f'<rect x="{body_x1 + 13:.1f}" y="{body_y1 + 99.5:.1f}" width="5" height="4" rx="0.5" fill="#EF4444"/>')
+    g.append(f'<text x="{body_x1 + 25:.1f}" y="{body_y1 + 104:.1f}" font-size="6.4" font-weight="700" fill="#FCA5A5">P1 LED</text>')
+    # Black Schottky diode on lower-left corner (clear above P0 header frame)
+    g.append(f'<rect x="{body_x1 + 8:.1f}" y="{body_y2 - 44:.1f}" width="11" height="19" rx="1.5" fill="#0F172A" stroke="#94A3B8" stroke-width="0.9"/>')
+    g.append(f'<rect x="{body_x1 + 8:.1f}" y="{body_y2 - 44:.1f}" width="11" height="3.5" fill="#CBD5E1"/>')
+    g.append(f'<rect x="{body_x1 + 8:.1f}" y="{body_y2 - 28.5:.1f}" width="11" height="3.5" fill="#CBD5E1"/>')
+
+    # Bottom 6-pin horizontal header (P0..P5) plugged into breadboard row f, cols 9..14
+    pin_y = ROW_Y["f"]
+    g.append(
+        f'<rect x="{p0_x - 10:.1f}" y="{pin_y - 10:.1f}" width="{(p5_x - p0_x) + 20:.1f}" height="20" rx="5" '
+        f'fill="none" stroke="#E2E8F0" stroke-width="1.3"/>'
+    )
+    pin_rings = ["#16A34A", "#3B82F6", "#F59E0B", "#A855F7", "#06B6D4", "#64748B"]
+    for idx in range(6):
+        px = cx(DIGI_COL_START + idx)
+        ring = pin_rings[idx]
+        g.append(f'<circle cx="{px:.1f}" cy="{pin_y:.1f}" r="5.6" fill="#0F172A" stroke="{ring}" stroke-width="2.2"/>')
+        g.append(f'<circle cx="{px:.1f}" cy="{pin_y:.1f}" r="2.2" fill="#E2E8F0"/>')
+        lbl_col = "#FFFFFF" if idx < 5 else "#94A3B8"
+        g.append(f'<text x="{px:.1f}" y="{pin_y - 15:.1f}" text-anchor="middle" font-size="9.5" font-weight="800" fill="{lbl_col}">P{idx}</text>')
 
     g.append("</g>")
-    return "\n".join(g)
+    return "\n".join(g), (pwr_x, pwr_5v_y), (pwr_x, pwr_gnd_y)
 
 
-def draw_vertical_resistor(col: int, y_top: float, y_bot: float, rid: str) -> str:
-    """Draws a Fritzing-style 4.7k ohm (Yellow-Violet-Red-Gold) 1/4W vertical resistor."""
+def draw_vertical_resistor(col: int, y_top: float, y_bot: float, rid: str,
+                           bands: list[tuple[float, str]], body_center_y: float | None = None) -> str:
+    """Draws a Fritzing-style 1/4W vertical axial resistor with specified color bands."""
     x = cx(col)
-    mid_y = (y_top + y_bot) / 2.0
+    mid_y = body_center_y if body_center_y is not None else (y_top + y_bot) / 2.0
     body_h = 26.0
-    body_w = 12.0
+    body_w = 11.8
     by1 = mid_y - body_h / 2.0
 
     g = [f'<g id="resistor-{rid}">']
-    g.append(f'<line x1="{x:.1f}" y1="{y_top:.1f}" x2="{x:.1f}" y2="{y_bot:.1f}" stroke="#94A3B8" stroke-width="2.6" stroke-linecap="round"/>')
+    # White halo under lead so crossing the red +5V rail stripe for R3 looks crisp
+    g.append(f'<line x1="{x:.1f}" y1="{y_top:.1f}" x2="{x:.1f}" y2="{y_bot:.1f}" stroke="#FFFFFF" stroke-opacity="0.7" stroke-width="4.4" stroke-linecap="round"/>')
+    g.append(f'<line x1="{x:.1f}" y1="{y_top:.1f}" x2="{x:.1f}" y2="{y_bot:.1f}" stroke="#94A3B8" stroke-width="2.5" stroke-linecap="round"/>')
     g.append(f'<circle cx="{x:.1f}" cy="{y_top:.1f}" r="2.6" fill="#64748B"/>')
     g.append(f'<circle cx="{x:.1f}" cy="{y_bot:.1f}" r="2.6" fill="#64748B"/>')
     g.append(
         f'<rect x="{x - body_w / 2:.1f}" y="{by1:.1f}" width="{body_w:.1f}" height="{body_h:.1f}" rx="4.5" '
         f'fill="#DFC08D" stroke="#9C7B47" stroke-width="1.1"/>'
     )
-    bands = [
-        (4.0, "#FACC15"),   # Yellow
-        (9.0, "#7C3AED"),   # Violet
-        (14.0, "#DC2626"),  # Red
-        (20.0, "#CA8A04"),  # Gold
-    ]
     for dy, color in bands:
         g.append(f'<rect x="{x - body_w / 2 + 0.6:.1f}" y="{by1 + dy:.1f}" width="{body_w - 1.2:.1f}" height="3.0" fill="{color}"/>')
-    g.append("</g>")
-    return "\n".join(g)
-
-
-def draw_ceramic_capacitor(col: int, y_top: float, y_bot: float) -> str:
-    """Draws a classic Fritzing orange/yellow 0.1 uF (104) ceramic disc decoupling cap."""
-    x = cx(col)
-    mid_y = (y_top + y_bot) / 2.0
-    g = ['<g id="cap-c1">']
-    g.append(f'<line x1="{x:.1f}" y1="{y_top:.1f}" x2="{x:.1f}" y2="{y_bot:.1f}" stroke="#94A3B8" stroke-width="2.4" stroke-linecap="round"/>')
-    g.append(f'<circle cx="{x:.1f}" cy="{y_top:.1f}" r="2.6" fill="#64748B"/>')
-    g.append(f'<circle cx="{x:.1f}" cy="{y_bot:.1f}" r="2.6" fill="#64748B"/>')
-    g.append(f'<ellipse cx="{x:.1f}" cy="{mid_y:.1f}" rx="8.5" ry="6.5" fill="#F59E0B" stroke="#B45309" stroke-width="1.2"/>')
-    g.append(f'<text x="{x:.1f}" y="{mid_y + 2.5:.1f}" text-anchor="middle" font-size="6.4" font-weight="800" fill="#78350F">104</text>')
-    # Callout badge neatly above breadboard
-    g.append(f'<line x1="{x:.1f}" y1="{y_top - 4:.1f}" x2="{x:.1f}" y2="{BB_Y - 12:.1f}" stroke="#B45309" stroke-width="1.2" stroke-dasharray="2.5,2"/>')
-    g.append(f'<rect x="{x - 42:.1f}" y="{BB_Y - 30:.1f}" width="84" height="19" rx="5" fill="#FFFBEB" stroke="#D97706" stroke-width="1.2"/>')
-    g.append(f'<text x="{x:.1f}" y="{BB_Y - 17.5:.1f}" text-anchor="middle" font-size="9" font-weight="700" fill="#92400E">C1: 0.1 uF cap</text>')
     g.append("</g>")
     return "\n".join(g)
 
@@ -342,65 +381,106 @@ def draw_pushbutton(col_left: int, name: str, sublabel: str, cap_accent: str) ->
     badge_y = BB_Y + BB_H + 14
     g.append(f'<line x1="{mid_x:.1f}" y1="{Y_BOT_GND + 14:.1f}" x2="{mid_x:.1f}" y2="{badge_y:.1f}" stroke="{cap_accent}" stroke-width="1.3" stroke-dasharray="2.5,2.5"/>')
     g.append(
-        f'<rect x="{mid_x - 40:.1f}" y="{badge_y:.1f}" width="80" height="32" rx="6" '
+        f'<rect x="{mid_x - 42:.1f}" y="{badge_y:.1f}" width="84" height="32" rx="6" '
         f'fill="#FFFFFF" stroke="{cap_accent}" stroke-width="1.5" filter="url(#shadow)"/>'
     )
     g.append(f'<text x="{mid_x:.1f}" y="{badge_y + 14:.1f}" text-anchor="middle" font-size="10" font-weight="800" fill="#0F172A">{escape(name)}</text>')
-    g.append(f'<text x="{mid_x:.1f}" y="{badge_y + 26:.1f}" text-anchor="middle" font-size="8.4" font-weight="600" fill="#475569">{escape(sublabel)}</text>')
+    g.append(f'<text x="{mid_x:.1f}" y="{badge_y + 26:.1f}" text-anchor="middle" font-size="8.3" font-weight="600" fill="#475569">{escape(sublabel)}</text>')
     g.append("</g>")
     return "\n".join(g)
 
 
 def draw_hdmi_breakout() -> str:
-    """Draws an HDMI Type-A breakout board with Pins 1..19 and highlighted DDC pins 15..18."""
+    """
+    Draws the matte-black 2x10 HDMI Type-A male breakout board matching the user's photo,
+    oriented with the gold HDMI male plug pointing down toward the monitor:
+      - Top header row (left -> right):    19, 17, 15, 13, 11, 9, 7, 5, 3, 1 (square pad on 1)
+      - Bottom header row (left -> right): 20, 18, 16, 14, 12, 10, 8, 6, 4, 2
+    """
     g = ['<g id="hdmi-breakout">']
+
+    # Gold HDMI Type-A male plug protruding downward from the bottom center
+    plug_w = 114
+    plug_h = 68
+    plug_x = HDMI_X + (HDMI_W - plug_w) / 2.0
+    plug_y = HDMI_Y + HDMI_H - 8
     g.append(
-        f'<rect x="{HDMI_X}" y="{HDMI_Y}" width="{HDMI_W}" height="{HDMI_H}" rx="7" '
-        f'fill="#166534" stroke="#14532D" stroke-width="2" filter="url(#shadow)"/>'
+        f'<rect x="{plug_x:.1f}" y="{plug_y:.1f}" width="{plug_w}" height="{plug_h}" rx="3" '
+        f'fill="url(#goldPlugGrad)" stroke="#8A6920" stroke-width="1.6" filter="url(#shadow)"/>'
     )
+    g.append(f'<line x1="{plug_x + 2:.1f}" y1="{plug_y + 18:.1f}" x2="{plug_x + plug_w - 2:.1f}" y2="{plug_y + 18:.1f}" stroke="#A17B2B" stroke-width="1.3"/>')
+    g.append(f'<text x="{plug_x + plug_w / 2:.1f}" y="{plug_y + 44:.1f}" text-anchor="middle" font-size="10.5" font-weight="800" fill="#5C420E">HDMI Male</text>')
+
+    # Matte black PCB body
     g.append(
-        f'<rect x="{HDMI_X + 3}" y="{HDMI_Y + 3}" width="{HDMI_W - 6}" height="{HDMI_H - 6}" rx="5" '
-        f'fill="none" stroke="#4ADE80" stroke-width="0.9" opacity="0.45"/>'
-    )
-
-    port_x = HDMI_X - 28
-    port_y = HDMI_Y + 26
-    port_w, port_h = 68, 72
-    g.append(
-        f'<rect x="{port_x}" y="{port_y}" width="{port_w}" height="{port_h}" rx="3" '
-        f'fill="url(#metalGrad)" stroke="#475569" stroke-width="1.6"/>'
-    )
-    g.append(f'<rect x="{port_x + 4}" y="{port_y + 12}" width="16" height="48" rx="2" fill="#1E293B"/>')
-    g.append(f'<text x="{port_x + 42}" y="{port_y + 40}" text-anchor="middle" font-size="10" font-weight="800" fill="#1E293B" transform="rotate(-90 {port_x + 42},{port_y + 40})">HDMI</text>')
-
-    g.append(f'<text x="{port_x - 8}" y="{port_y + 26}" text-anchor="end" font-size="10.5" font-weight="700" fill="#0F172A">← To Spare</text>')
-    g.append(f'<text x="{port_x - 8}" y="{port_y + 40}" text-anchor="end" font-size="10.5" font-weight="700" fill="#0F172A">HDMI Port</text>')
-    g.append(f'<text x="{port_x - 8}" y="{port_y + 54}" text-anchor="end" font-size="9" font-weight="600" fill="#64748B">(Odyssey G95C)</text>')
-
-    g.append(f'<text x="{HDMI_X + 54}" y="{HDMI_Y + 89}" font-size="13" font-weight="800" fill="#FFFFFF" letter-spacing="0.3">HDMI Type-A Breakout Board</text>')
-    g.append(f'<text x="{HDMI_X + 54}" y="{HDMI_Y + 107}" font-size="9.6" font-weight="600" fill="#BBF7D0">DDC/CI over I2C (Pins 15-18). Pin 13 (CEC) is unused.</text>')
-
-    hl_x = hdmi_pin_x(15) - 12
-    hl_w = 3 * HDMI_PIN_PITCH + 24
-    g.append(
-        f'<rect x="{hl_x:.1f}" y="{HDMI_PIN_Y - 14:.1f}" width="{hl_w:.1f}" height="52" rx="5" '
-        f'fill="#FDE047" fill-opacity="0.16" stroke="#FDE047" stroke-width="1.4" stroke-dasharray="3,2"/>'
+        f'<rect x="{HDMI_X}" y="{HDMI_Y}" width="{HDMI_W}" height="{HDMI_H}" rx="4" '
+        f'fill="#161920" stroke="#090B0E" stroke-width="1.8" filter="url(#shadow)"/>'
     )
 
-    pin_tags = {13: "CEC", 15: "SCL", 16: "SDA", 17: "GND", 18: "+5V", 19: "HPD"}
+    # Corner silver-ringed mounting holes (large upper, small lower on each side, matching photo)
+    for mx in (HDMI_X + 24, HDMI_X + HDMI_W - 24):
+        g.append(f'<circle cx="{mx:.1f}" cy="{HDMI_Y + 111:.1f}" r="9.2" fill="#F8FAFC" stroke="#CBD5E1" stroke-width="2.4"/>')
+        g.append(f'<circle cx="{mx:.1f}" cy="{HDMI_Y + 133:.1f}" r="5.8" fill="#F8FAFC" stroke="#CBD5E1" stroke-width="2.0"/>')
+
+    # Silver SMD connector anchor legs + row of HDMI solder pins at bottom center
+    for ax in (plug_x - 8, plug_x + plug_w + 1):
+        g.append(f'<rect x="{ax:.1f}" y="{HDMI_Y + HDMI_H - 22:.1f}" width="7" height="19" rx="1" fill="#CBD5E1" stroke="#64748B" stroke-width="0.8"/>')
+    for k in range(10):
+        sx = plug_x + 12 + k * 9.8
+        g.append(f'<rect x="{sx:.1f}" y="{HDMI_Y + HDMI_H - 20:.1f}" width="4.4" height="16" rx="0.8" fill="#CBD5E1" stroke="#64748B" stroke-width="0.6"/>')
+
+    # White silkscreen rectangle framing the 2x10 pin header
+    box_x = HDMI_PIN0_X - 13
+    box_w = 9 * HDMI_PIN_PITCH + 26
+    g.append(
+        f'<rect x="{box_x:.1f}" y="{HDMI_ODD_Y - 12:.1f}" width="{box_w:.1f}" height="48" rx="2" '
+        f'fill="none" stroke="#E2E8F0" stroke-width="1.4"/>'
+    )
+
+    # Dashed highlight box around DDC pins 15, 16, 17, 18
+    p17x, _ = hdmi_pin_pos(17)
+    p15x, _ = hdmi_pin_pos(15)
+    g.append(
+        f'<rect x="{p17x - 11:.1f}" y="{HDMI_ODD_Y - 11:.1f}" width="{(p15x - p17x) + 22:.1f}" height="46" rx="3" '
+        f'fill="#FDE047" fill-opacity="0.14" stroke="#FDE047" stroke-width="1.3" stroke-dasharray="3,2"/>'
+    )
+
+    # 20 through-hole pads (square pad on Pin 1) + crisp upright silkscreen numbers
     pin_colors = {15: "#F59E0B", 16: "#16A34A", 17: "#E2E8F0", 18: "#EF4444"}
-    for pin in range(1, 20):
-        px = hdmi_pin_x(pin)
-        py = HDMI_PIN_Y
+    for pin in range(1, 21):
+        px, py = hdmi_pin_pos(pin)
         is_used = pin in pin_colors
-        ring = pin_colors[pin] if is_used else "#D4AF37"
-        g.append(f'<circle cx="{px:.1f}" cy="{py:.1f}" r="5.8" fill="#0F172A" stroke="{ring}" stroke-width="{2.4 if is_used else 1.5}"/>')
-        g.append(f'<circle cx="{px:.1f}" cy="{py:.1f}" r="2.0" fill="#E2E8F0"/>')
-        num_fill = "#FEF08A" if is_used else "#DCFCE7"
-        g.append(f'<text x="{px:.1f}" y="{py + 18:.1f}" text-anchor="middle" font-size="8.4" font-weight="700" fill="{num_fill}">{pin}</text>')
-        if pin in pin_tags:
-            tag_fill = "#FFFFFF" if is_used else "#86EFAC"
-            g.append(f'<text x="{px:.1f}" y="{py + 30:.1f}" text-anchor="middle" font-size="7.6" font-weight="800" fill="{tag_fill}">{pin_tags[pin]}</text>')
+        ring = pin_colors[pin] if is_used else "#CBD5E1"
+        if pin == 1:
+            g.append(f'<rect x="{px - 6.2:.1f}" y="{py - 6.2:.1f}" width="12.4" height="12.4" rx="1" fill="#0F172A" stroke="{ring}" stroke-width="2.0"/>')
+        else:
+            g.append(f'<circle cx="{px:.1f}" cy="{py:.1f}" r="6.0" fill="#0F172A" stroke="{ring}" stroke-width="{2.5 if is_used else 1.8}"/>')
+        g.append(f'<circle cx="{px:.1f}" cy="{py:.1f}" r="2.3" fill="#475569"/>')
+
+        lbl_y = (HDMI_ODD_Y - 16) if (pin % 2 == 1) else (HDMI_EVEN_Y + 23)
+        lbl_fill = "#FEF08A" if is_used else "#E2E8F0"
+        g.append(f'<text x="{px:.1f}" y="{lbl_y:.1f}" text-anchor="middle" font-size="8.6" font-weight="800" fill="{lbl_fill}">{pin}</text>')
+
+    # Side callout next to the breakout board (cleanly to the right of the gold plug)
+    cx_note = HDMI_X + HDMI_W + 18
+    cy_note = HDMI_Y + 56
+    g.append(f'<text x="{cx_note}" y="{cy_note}" font-size="12" font-weight="800" fill="#0F172A">HDMI Breakout (2x10)</text>')
+    g.append(f'<text x="{cx_note}" y="{cy_note + 16}" font-size="9.5" font-weight="600" fill="#475569">Odd pins (19..1) on top row</text>')
+    g.append(f'<text x="{cx_note}" y="{cy_note + 29}" font-size="9.5" font-weight="600" fill="#475569">Even pins (20..2) on bottom row</text>')
+
+    # Compact color-coded pin key right beneath the board title
+    key_items = [
+        ("#F59E0B", "15: SCL"), ("#16A34A", "16: SDA"),
+        ("#1E293B", "17: GND"), ("#DC2626", "18: +5V"),
+    ]
+    for i, (col, txt) in enumerate(key_items):
+        kx = cx_note + (i % 2) * 86
+        ky = cy_note + 48 + (i // 2) * 16
+        g.append(f'<circle cx="{kx + 4}" cy="{ky - 3}" r="3.5" fill="{col}"/>')
+        g.append(f'<text x="{kx + 12}" y="{ky}" font-size="9.6" font-weight="700" fill="#1E293B">{txt}</text>')
+
+    # Direction label below gold plug
+    g.append(f'<text x="{plug_x + plug_w / 2:.1f}" y="{plug_y + plug_h + 15:.1f}" text-anchor="middle" font-size="9.8" font-weight="700" fill="#334155">↓ To Spare HDMI Port (Odyssey G95C)</text>')
 
     g.append("</g>")
     return "\n".join(g)
@@ -408,9 +488,9 @@ def draw_hdmi_breakout() -> str:
 
 def draw_legend() -> str:
     """Draws the right-hand wiring summary and parts list."""
-    lx = 964
+    lx = 928
     ly = BB_Y
-    lw = 368
+    lw = 356
 
     g = ['<g id="legend">']
 
@@ -418,43 +498,42 @@ def draw_legend() -> str:
     g.append(f'<rect x="{lx}" y="{ly}" width="{lw}" height="324" rx="10" fill="#FFFFFF" stroke="#CBD5E1" stroke-width="1.5" filter="url(#shadow)"/>')
     g.append(f'<rect x="{lx}" y="{ly}" width="{lw}" height="36" rx="10" fill="#0F172A"/>')
     g.append(f'<rect x="{lx}" y="{ly + 24}" width="{lw}" height="12" fill="#0F172A"/>')
-    g.append(f'<text x="{lx + 16}" y="{ly + 23}" font-size="13" font-weight="800" fill="#FFFFFF">Wiring Summary (ATtiny85 DIP-8)</text>')
+    g.append(f'<text x="{lx + 16}" y="{ly + 23}" font-size="13" font-weight="800" fill="#FFFFFF">Wiring Summary (Digispark Rev 3)</text>')
 
     rows = [
-        ("#F59E0B", "Pin 7 (PB2)", "HDMI Pin 15 (SCL)", "4.7 kΩ pull-up (R2) to 5V"),
-        ("#16A34A", "Pin 5 (PB0)", "HDMI Pin 16 (SDA)", "4.7 kΩ pull-up (R1) to 5V"),
-        ("#1E293B", "Pin 4 (GND)", "HDMI Pin 17 + Buttons", "Common ground rail"),
-        ("#DC2626", "Pin 8 (VCC)", "5V USB + HDMI Pin 18", "Plus 0.1 uF cap (C1) to GND"),
-        ("#2563EB", "Pin 6 (PB1)", "Button 1 to GND", "DisplayPort (0x0F)"),
-        ("#9333EA", "Pin 2 (PB3)", "Button 2 to GND", "HDMI 1 (0x05 / 0x11)"),
-        ("#0891B2", "Pin 3 (PB4)", "Button 3 to GND", "HDMI 2 (0x06 / 0x12)"),
-        ("#94A3B8", "Pin 1 (PB5)", "Unconnected (RESET)", "Keep free for ISP flashing"),
+        ("#F59E0B", "P2 (SCL)", "HDMI Pin 15 (SCL)", "4.7 kΩ pull-up (R2) to 5V"),
+        ("#16A34A", "P0 (SDA)", "HDMI Pin 16 (SDA)", "4.7 kΩ pull-up (R1) to 5V"),
+        ("#1E293B", "GND",      "HDMI Pin 17 + B2/B3", "Common ground rail"),
+        ("#DC2626", "5V",       "HDMI Pin 18 + B1", "Spare port + Button 1 rail"),
+        ("#2563EB", "P1",       "Button 1 to +5V", "DisplayPort (10 kΩ R3 to GND)"),
+        ("#9333EA", "P3",       "Button 2 to GND", "HDMI 1 (0x05 / 0x11)"),
+        ("#0891B2", "P4",       "Button 3 to GND", "HDMI 2 (0x06 / 0x12)"),
+        ("#94A3B8", "P5",       "Unconnected", "RESET on most Rev 3 boards"),
     ]
     ry = ly + 56
     for color, src, dst, note in rows:
         g.append(f'<rect x="{lx + 16}" y="{ry - 8}" width="18" height="6" rx="3" fill="{color}"/>')
         g.append(f'<text x="{lx + 42}" y="{ry - 1}" font-size="10.8" font-weight="800" fill="#0F172A">{escape(src)}</text>')
-        g.append(f'<text x="{lx + 132}" y="{ry - 1}" font-size="10.6" font-weight="600" fill="#334155">→ {escape(dst)}</text>')
-        g.append(f'<text x="{lx + 132}" y="{ry + 12}" font-size="9.2" fill="#64748B">{escape(note)}</text>')
+        g.append(f'<text x="{lx + 114}" y="{ry - 1}" font-size="10.6" font-weight="600" fill="#334155">→ {escape(dst)}</text>')
+        g.append(f'<text x="{lx + 114}" y="{ry + 12}" font-size="9.2" fill="#64748B">{escape(note)}</text>')
         ry += 33
 
     # Card 2: Parts
     c2y = ly + 344
-    g.append(f'<rect x="{lx}" y="{c2y}" width="{lw}" height="206" rx="10" fill="#FFFFFF" stroke="#CBD5E1" stroke-width="1.5" filter="url(#shadow)"/>')
+    g.append(f'<rect x="{lx}" y="{c2y}" width="{lw}" height="186" rx="10" fill="#FFFFFF" stroke="#CBD5E1" stroke-width="1.5" filter="url(#shadow)"/>')
     g.append(f'<text x="{lx + 16}" y="{c2y + 26}" font-size="12.5" font-weight="800" fill="#0F172A">Parts</text>')
     g.append(f'<line x1="{lx + 16}" y1="{c2y + 35}" x2="{lx + lw - 16}" y2="{c2y + 35}" stroke="#E2E8F0" stroke-width="1.2"/>')
     bom = [
-        "1x ATtiny85 (DIP-8, 5V)",
+        "1x Digispark ATtiny85 Rev 3 board",
         "1x HDMI Type-A Breakout Board",
-        "1x 5V USB Power Breakout (or 5V supply)",
         "2x 4.7 kΩ Resistors (Yellow-Violet-Red-Gold)",
-        "1x 0.1 uF (100 nF) Ceramic Capacitor",
+        "1x 10 kΩ Resistor (Brown-Black-Orange-Gold)",
         "3x Momentary Push Buttons",
         "1x Half-Size Breadboard and Jumper Wires",
     ]
     by = c2y + 56
     for item in bom:
-        g.append(f'<circle cx="{lx + 22}" cy="{by - 3.5}" r="2.6" fill="#1E293B"/>')
+        g.append(f'<circle cx="{lx + 22}" cy="{by - 3.5}" r="2.6" fill="#171A21"/>')
         g.append(f'<text x="{lx + 32}" y="{by}" font-size="10.6" font-weight="500" fill="#334155">{escape(item)}</text>')
         by += 22
 
@@ -463,7 +542,7 @@ def draw_legend() -> str:
 
 
 def build_svg() -> str:
-    usb_svg, usb_vcc_pt, usb_gnd_pt = draw_usb_power_module()
+    digi_svg, digi_5v_pt, digi_gnd_pt = draw_digispark()
 
     parts = [
         f'<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 {W} {H}" width="{W}" height="{H}">',
@@ -487,156 +566,172 @@ def build_svg() -> str:
     <stop offset="50%" stop-color="#CBD5E1"/>
     <stop offset="100%" stop-color="#94A3B8"/>
   </linearGradient>
+  <linearGradient id="goldGrad" x1="0%" y1="0%" x2="100%" y2="0%">
+    <stop offset="0%" stop-color="#B78A28"/>
+    <stop offset="50%" stop-color="#E4C165"/>
+    <stop offset="100%" stop-color="#A87E22"/>
+  </linearGradient>
+  <linearGradient id="goldPlugGrad" x1="0%" y1="0%" x2="100%" y2="0%">
+    <stop offset="0%" stop-color="#C6A150"/>
+    <stop offset="35%" stop-color="#F1D999"/>
+    <stop offset="68%" stop-color="#D7B260"/>
+    <stop offset="100%" stop-color="#B08939"/>
+  </linearGradient>
 </defs>""",
         f'<rect width="{W}" height="{H}" fill="#F8FAFC"/>',
-        '<text x="136" y="42" font-size="23" font-weight="800" fill="#0F172A">Samsung Odyssey G95C / Neo G95NC: DDC/CI Input Switcher</text>',
-        '<text x="136" y="66" font-size="13" font-weight="500" fill="#475569">Breadboard wiring for an ATtiny85 (DIP-8) and HDMI breakout board (I2C at 0x37)</text>',
+        '<text x="96" y="42" font-size="23" font-weight="800" fill="#0F172A">Samsung Odyssey G95C / Neo G95NC: DDC/CI Input Switcher</text>',
+        '<text x="96" y="66" font-size="13" font-weight="500" fill="#475569">Breadboard wiring for a Digispark ATtiny85 Rev 3 and HDMI breakout board (I2C at 0x37)</text>',
     ]
 
-    # 1. Breadboard base & external 5V USB power supply
+    # 1. Breadboard base
     parts.append(draw_breadboard())
-    parts.append(usb_svg)
 
-    # 2. Components seated on breadboard
-    parts.append(draw_attiny85())
-    parts.append(draw_ceramic_capacitor(9, Y_TOP_GND, Y_TOP_VCC))
+    # 2. Digispark board seated with P0..P5 in row f (cols 9..14)
+    parts.append(digi_svg)
 
-    # Two 4.7k pull-up resistors sitting cleanly in the top gap between Top +5V rail and row a
-    parts.append(draw_vertical_resistor(12, Y_TOP_VCC, ROW_Y["a"], "R2"))
-    parts.append(draw_vertical_resistor(14, Y_TOP_VCC, ROW_Y["a"], "R1"))
+    # 3. Resistors seated cleanly in the bottom gap (row j -> bottom rails)
+    bands_4k7 = [(4.0, "#FACC15"), (9.0, "#7C3AED"), (14.0, "#DC2626"), (20.0, "#CA8A04")]
+    bands_10k = [(4.0, "#78350F"), (9.0, "#0F172A"), (14.0, "#EA580C"), (20.0, "#CA8A04")]
+    r_mid_y = (ROW_Y["j"] + Y_BOT_VCC) / 2.0 + 3.0
 
-    # Callout badge for R1 & R2 cleanly positioned above column numbers 5 and 10
-    r_badge_y = Y_TOP_VCC + 19.0
+    # R1 (4.7k, P0/SDA -> +5V), R3 (10k, P1 -> GND), R2 (4.7k, P2/SCL -> +5V)
+    parts.append(draw_vertical_resistor(9,  ROW_Y["j"], Y_BOT_VCC, "R1", bands_4k7, r_mid_y))
+    parts.append(draw_vertical_resistor(10, ROW_Y["j"], Y_BOT_GND, "R3", bands_10k, r_mid_y))
+    parts.append(draw_vertical_resistor(11, ROW_Y["j"], Y_BOT_VCC, "R2", bands_4k7, r_mid_y))
+
+    # Clean two-line callout badge in the wide-open pocket right of R2 (cols 12.2..18.5, well clear of col 20)
     parts.append(
         f'<g id="resistor-callout">'
-        f'<rect x="{cx(4.2):.1f}" y="{r_badge_y - 10:.1f}" width="138" height="20" rx="5" fill="#FFFBEB" stroke="#D97706" stroke-width="1.2"/>'
-        f'<text x="{cx(4.2) + 69:.1f}" y="{r_badge_y + 3.5:.1f}" text-anchor="middle" font-size="9.2" font-weight="700" fill="#92400E">R1, R2: 4.7 kΩ pull-ups</text>'
-        f'<line x1="{cx(4.2) + 138:.1f}" y1="{r_badge_y:.1f}" x2="{cx(12) - 8:.1f}" y2="{r_badge_y:.1f}" stroke="#D97706" stroke-width="1.2" stroke-dasharray="2.5,2"/>'
+        f'<line x1="{cx(11) + 7:.1f}" y1="{r_mid_y:.1f}" x2="{cx(12.2):.1f}" y2="{r_mid_y:.1f}" stroke="#D97706" stroke-width="1.2" stroke-dasharray="2.5,2"/>'
+        f'<rect x="{cx(12.2):.1f}" y="{r_mid_y - 14:.1f}" width="150" height="28" rx="5" fill="#FFFBEB" stroke="#D97706" stroke-width="1.2"/>'
+        f'<text x="{cx(12.2) + 75:.1f}" y="{r_mid_y - 2.5:.1f}" text-anchor="middle" font-size="8.8" font-weight="700" fill="#92400E">R1, R2: 4.7 kΩ (to +5V)</text>'
+        f'<text x="{cx(12.2) + 75:.1f}" y="{r_mid_y + 9.5:.1f}" text-anchor="middle" font-size="8.8" font-weight="700" fill="#92400E">R3: 10 kΩ (P1 to GND)</text>'
         f'</g>'
     )
 
-    # Three tactile pushbuttons straddling rows e and f on the right half
-    parts.append(draw_pushbutton(20, "DisplayPort", "PB1 (0x0F)", "#2563EB"))
-    parts.append(draw_pushbutton(24, "HDMI 1", "PB3 (0x05)", "#9333EA"))
-    parts.append(draw_pushbutton(28, "HDMI 2", "PB4 (0x06)", "#0891B2"))
+    # 4. Three tactile pushbuttons straddling rows e and f on the right half
+    parts.append(draw_pushbutton(20, "DisplayPort", "P1 (+5V, 0x0F)", "#2563EB"))
+    parts.append(draw_pushbutton(24, "HDMI 1", "P3 (GND, 0x05)", "#9333EA"))
+    parts.append(draw_pushbutton(28, "HDMI 2", "P4 (GND, 0x06)", "#0891B2"))
 
-    # 3. HDMI Breakout Board below breadboard
+    # 5. HDMI Breakout Board below breadboard
     parts.append(draw_hdmi_breakout())
 
-    # 4. Jumper wires
+    # 6. Jumper wires
     wires = ['<g id="wires">']
 
-    # --- 5V USB Power into top rails + vertical bridges to bottom rails ---
+    # --- Digispark 5V and GND header pads -> bottom power rails ---
     wires.append(wire_path([
-        usb_vcc_pt,
-        (cx(2), Y_TOP_VCC),
+        digi_5v_pt,
+        (cx(3), digi_5v_pt[1]),
+        (cx(3), Y_BOT_VCC),
     ], "#DC2626"))
     wires.append(wire_path([
-        usb_gnd_pt,
-        (cx(3), Y_TOP_GND),
-    ], "#1E293B"))
-    # Bridge top rails to bottom rails on far left (cols 2 & 3, clear of everything)
-    wires.append(wire_path([
-        (cx(2), Y_TOP_VCC),
-        (cx(2), Y_BOT_VCC),
-    ], "#DC2626"))
-    wires.append(wire_path([
-        (cx(3), Y_TOP_GND),
-        (cx(3), Y_BOT_GND),
+        digi_gnd_pt,
+        (cx(4), digi_gnd_pt[1]),
+        (cx(4), Y_BOT_GND),
     ], "#1E293B"))
 
-    # --- ATtiny85 Power (Pin 8 VCC -> Top +5V, Pin 4 GND -> Bottom GND) ---
+    # --- Button rail returns ---
+    # Button 1 (P1 active-HIGH): bottom leg -> Bottom +5V rail (RED!)
     wires.append(wire_path([
-        (cx(11), ROW_Y["a"]),
-        (cx(11), Y_TOP_VCC),
+        (cx(20), ROW_Y["i"]),
+        (cx(20), Y_BOT_VCC),
     ], "#DC2626"))
-    wires.append(wire_path([
-        (cx(14), ROW_Y["j"]),
-        (cx(14), Y_BOT_GND),
-    ], "#1E293B"))
-
-    # --- Button GND returns (row i -> bottom GND rail) ---
-    for col in (20, 24, 28):
+    # Buttons 2 & 3 (P3, P4 active-LOW): bottom leg -> Bottom GND rail (BLACK)
+    for col in (24, 28):
         wires.append(wire_path([
             (cx(col), ROW_Y["i"]),
             (cx(col), Y_BOT_GND),
         ], "#1E293B"))
 
-    # --- Three button signal wires ---
-    # Button 1 (DisplayPort): Pin 6 (PB1, col 13, row d) -> Button 1 (col 20, row d)
+    # --- Three zero-crossing planar button signal wires (P1, P3, P4) ---
+    # P1 (col 10, row i) -> right to col 18 -> up to row d -> Button 1 (col 20, row d)
     wires.append(wire_path([
-        (cx(13), ROW_Y["d"]),
+        (cx(10), ROW_Y["i"]),
+        (cx(18), ROW_Y["i"]),
+        (cx(18), ROW_Y["d"]),
         (cx(20), ROW_Y["d"]),
     ], "#2563EB"))
 
-    # Button 2 (HDMI 1): Pin 2 (PB3, col 12, row h) -> right to col 17 -> up -> Button 2 (col 24, row b)
+    # P3 (col 12, row h) -> right to col 17 -> up to row c -> Button 2 (col 24, row c)
     wires.append(wire_path([
         (cx(12), ROW_Y["h"]),
         (cx(17), ROW_Y["h"]),
-        (cx(17), ROW_Y["a"] - 14),
-        (cx(24), ROW_Y["a"] - 14),
-        (cx(24), ROW_Y["b"]),
+        (cx(17), ROW_Y["c"]),
+        (cx(24), ROW_Y["c"]),
     ], "#9333EA"))
 
-    # Button 3 (HDMI 2): Pin 3 (PB4, col 13, row g) -> right to col 16 -> up -> Button 3 (col 28, row b)
+    # P4 (col 13, row g) -> right to col 16 -> up to row b -> Button 3 (col 28, row b)
     wires.append(wire_path([
         (cx(13), ROW_Y["g"]),
         (cx(16), ROW_Y["g"]),
-        (cx(16), Y_TOP_VCC + 20),
-        (cx(28), Y_TOP_VCC + 20),
+        (cx(16), ROW_Y["b"]),
         (cx(28), ROW_Y["b"]),
     ], "#0891B2"))
 
-    # --- HDMI DDC/CI bus wires (breadboard -> HDMI Breakout Pins 15..18) ---
-    p15x = hdmi_pin_x(15)
-    p16x = hdmi_pin_x(16)
-    p17x = hdmi_pin_x(17)
-    p18x = hdmi_pin_x(18)
+    # --- HDMI DDC/CI bus wires (breadboard -> 2x10 HDMI Breakout Pins 15..18) ---
+    p15x, p15y = hdmi_pin_pos(15)
+    p16x, p16y = hdmi_pin_pos(16)
+    p17x, p17y = hdmi_pin_pos(17)
+    p18x, p18y = hdmi_pin_pos(18)
 
-    # SCL (Amber): Pin 7 (PB2, col 12, row c) -> left to col 7 -> down -> HDMI Pin 15
+    # Top row entries (Pins 17 & 15) enter cleanly from ABOVE (vertically staggered, zero overlap)
+    # GND (Black): Bottom - rail (col 8) -> bends lower (+24) -> Pin 17 (top row)
     wires.append(wire_path([
-        (cx(12), ROW_Y["c"]),
-        (cx(7), ROW_Y["c"]),
-        (cx(7), BB_Y + BB_H + 38),
-        (p15x, BB_Y + BB_H + 38),
-        (p15x, HDMI_PIN_Y),
-    ], "#F59E0B"))
-
-    # SDA (Green): Pin 5 (PB0, col 14, row b) -> left to col 8.5 -> down -> HDMI Pin 16
-    wires.append(wire_path([
-        (cx(14), ROW_Y["b"]),
-        (cx(8.5), ROW_Y["b"]),
-        (cx(8.5), BB_Y + BB_H + 56),
-        (p16x, BB_Y + BB_H + 56),
-        (p16x, HDMI_PIN_Y),
-    ], "#16A34A"))
-
-    # GND (Black): Bottom - rail (col 17) -> HDMI Pin 17
-    wires.append(wire_path([
-        (cx(17), Y_BOT_GND),
-        (cx(17), BB_Y + BB_H + 38),
-        (p17x, BB_Y + BB_H + 38),
-        (p17x, HDMI_PIN_Y),
+        (cx(8), Y_BOT_GND),
+        (cx(8), BB_Y + BB_H + 24),
+        (p17x, BB_Y + BB_H + 24),
+        (p17x, p17y),
     ], "#1E293B"))
 
-    # +5V (Red): Bottom + rail (col 18) -> HDMI Pin 18
+    # SCL (Amber): P2 (col 11, row g) -> left to col 8.6 -> bends higher (+10) -> Pin 15 (top row)
     wires.append(wire_path([
-        (cx(18), Y_BOT_VCC),
-        (cx(18), BB_Y + BB_H + 22),
-        (p18x, BB_Y + BB_H + 22),
-        (p18x, HDMI_PIN_Y),
+        (cx(11), ROW_Y["g"]),
+        (cx(8.6), ROW_Y["g"]),
+        (cx(8.6), BB_Y + BB_H + 10),
+        (p15x, BB_Y + BB_H + 10),
+        (p15x, p15y),
+    ], "#F59E0B"))
+
+    # Bottom row entries (Pins 18 & 16) wrap cleanly around left side of HDMI PCB and enter from BELOW
+    # +5V (Red): Bottom + rail (col 6) -> down left of PCB -> right below row 2 -> up into Pin 18
+    wires.append(wire_path([
+        (cx(6), Y_BOT_VCC),
+        (cx(6), HDMI_Y + 90),
+        (p18x, HDMI_Y + 90),
+        (p18x, p18y),
     ], "#DC2626"))
+
+    # SDA (Green): P0 (col 9, row h) -> left to col 5.0 -> down left of PCB -> right -> up into Pin 16
+    wires.append(wire_path([
+        (cx(9), ROW_Y["h"]),
+        (cx(5.0), ROW_Y["h"]),
+        (cx(5.0), HDMI_Y + 102),
+        (p16x, HDMI_Y + 102),
+        (p16x, p16y),
+    ], "#16A34A"))
 
     wires.append("</g>")
     parts.append("\n".join(wires))
 
-    # 5. Legend & Parts cards on the right
+    # Crisp dark badges over wire entries so HDMI pin numbers 15..18 remain 100% legible
+    lbl_overlay = ['<g id="hdmi-pin-badges">']
+    for pin in (15, 16, 17, 18):
+        px, _ = hdmi_pin_pos(pin)
+        ly = (HDMI_ODD_Y - 16) if (pin % 2 == 1) else (HDMI_EVEN_Y + 23)
+        lbl_overlay.append(f'<rect x="{px - 8.5:.1f}" y="{ly - 8.5:.1f}" width="17" height="11" rx="2.5" fill="#161920"/>')
+        lbl_overlay.append(f'<text x="{px:.1f}" y="{ly:.1f}" text-anchor="middle" font-size="8.6" font-weight="800" fill="#FEF08A">{pin}</text>')
+    lbl_overlay.append("</g>")
+    parts.append("\n".join(lbl_overlay))
+
+    # 7. Legend & Parts cards on the right
     parts.append(draw_legend())
 
     # Footer note
     parts.append(
-        f'<text x="136" y="{H - 18}" font-size="10.5" fill="#64748B">'
-        'Note: Only connect +5V to HDMI Pin 18 when using a spare HDMI port on the monitor.'
+        f'<text x="96" y="{H - 18}" font-size="10.2" fill="#64748B">'
+        'Note: Only connect +5V to HDMI Pin 18 on a spare HDMI port. In daily use, power via a power-only USB cable or the 5V/GND pins.'
         '</text>'
     )
 
