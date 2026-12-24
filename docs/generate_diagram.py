@@ -513,7 +513,7 @@ def draw_legend() -> str:
         ("#DC2626", "5V",       "HDMI Pin 18 (+5V)", "Spare port power rail"),
         ("#2563EB", "D4",       "Button 1 to GND", "DisplayPort (0x0F)"),
         ("#9333EA", "D5",       "Button 2 to GND", "HDMI 1 (0x05 / 0x11)"),
-        ("#0891B2", "D6",       "Button 3 to GND", "HDMI 2 (0x06 / 0x12)"),
+        ("#0891B2", "D6",       "Button 3 to GND", "PIP Toggle (0xE2: 0x10 / 0x00)"),
     ]
     ry = ly + 56
     for color, src, dst, note in rows:
@@ -606,7 +606,7 @@ def build_svg() -> str:
     # Three tactile pushbuttons straddling rows e and f on the right half
     parts.append(draw_pushbutton(20, "DisplayPort", "D4 (0x0F)", "#2563EB"))
     parts.append(draw_pushbutton(24, "HDMI 1", "D5 (0x05)", "#9333EA"))
-    parts.append(draw_pushbutton(28, "HDMI 2", "D6 (0x06)", "#0891B2"))
+    parts.append(draw_pushbutton(28, "PIP Toggle", "D6 (0xE2)", "#0891B2"))
 
     # 3. HDMI Breakout Board below breadboard
     parts.append(draw_hdmi_breakout())

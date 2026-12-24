@@ -6,8 +6,8 @@ For context, these two monitors don't support HDMI-CEC (Anynet+ on HDMI Pin 13) 
 
 Two hardware variants are included:
 
-- [Arduino Nano variant](#arduino-nano-variant): Easiest to build and debug, with an interactive Serial Monitor for reading and testing VCP codes.
-- [Digispark ATtiny85 variant](#digispark-attiny85-variant): Compact standalone build on a Digispark Rev 3 board with USB upload and zero external library dependencies.
+- [Arduino Nano variant](#arduino-nano-variant): Easiest to build and debug, with a hardware UART Serial Monitor for reading and testing VCP codes.
+- [Digispark ATtiny85 variant](#digispark-attiny85-variant): Compact build on a Digispark Rev 3 board with `DigiCDC` virtual USB serial (or a standalone 3-button mode).
 
 ---
 
@@ -42,13 +42,13 @@ If you're using a 3.3V board (like an ESP32, RP2040, or Arduino Zero), put a bid
 
 ### Push Buttons (Arduino Nano)
 
-| Arduino Nano | Input | Default VCP `0x60` value |
+| Arduino Nano | Action | Default VCP command |
 | :--- | :--- | :--- |
-| `D4` to `GND` | DisplayPort | `0x0F` |
-| `D5` to `GND` | HDMI 1 | `0x05` (or `0x11` on some firmware) |
-| `D6` to `GND` | HDMI 2 | `0x06` (or `0x12` on some firmware) |
+| `D4` to `GND` | DisplayPort | `VCP 0x60 = 0x0F` |
+| `D5` to `GND` | HDMI 1 | `VCP 0x60 = 0x05` (or `0x11` on some firmware) |
+| `D6` to `GND` | Toggle PIP on / off | `VCP 0xE2 = 0x10` / `0x00` |
 
-`D4`, `D5`, and `D6` use internal `INPUT_PULLUP` resistors, so each button just bridges its pin to `GND` with no extra resistors needed.
+`D4`, `D5`, and `D6` use internal `INPUT_PULLUP` resistors, so each button just bridges its pin to `GND` with no extra resistors needed. Pressing Button 3 (`D6`) reads `VCP 0xE2` first to see whether PIP/PBP is currently active (falling back to local toggle state if the read fails) and writes `0x10` (PIP on) or `0x00` (off).
 
 ### Setup (Arduino Nano)
 
@@ -70,7 +70,8 @@ Samsung's exact hex values for HDMI 1, 2, and 3 vary a bit across Odyssey firmwa
 | Command | What it does |
 | :--- | :--- |
 | `r` | Reads the active input's `VCP 0x60` value |
-| `p` | Reads the current PBP layout (`VCP 0xE2`) value |
+| `p` | Reads the current PBP/PIP layout (`VCP 0xE2`) value |
+| `pip` | Toggles PIP on / off (`VCP 0xE2 = 0x10` / `0x00`) |
 | `scan` | Re-checks I2C connectivity to `0x50` (EDID) and `0x37` (DDC/CI) |
 | `get <vcp>` | Reads any VCP code in hex (e.g. `get 10`, `get 0xF8`) and prints current and max values |
 | `set <vcp> <val>` | Writes a 16-bit hex value to any VCP code (e.g. `set 10 32`, `set E3 0110`) |
@@ -84,9 +85,12 @@ Switch the monitor manually through each input with its joystick, type `r` after
 
 ## Digispark ATtiny85 Variant
 
-If you want a compact standalone build, a Digispark ATtiny85 Rev 3 board plugs straight into a USB port for flashing and already includes a 5V regulator (`78M05`) and decoupling capacitors.
+If you want a smaller build, a Digispark ATtiny85 Rev 3 board plugs straight into a USB port for flashing and already includes a 5V regulator (`78M05`) and decoupling capacitors.
 
-The Digispark sketch implements a small open-drain software I2C master on `P0` (`SDA`) and `P2` (`SCL`) with clock-stretching support. Because it doesn't depend on `TinyWireM` or `Wire.h`, it compiles cleanly under either `ATTinyCore` or the legacy Digistump core with no extra libraries.
+The Digispark sketch implements an open-drain software I2C master on `P0` (`SDA`) and `P2` (`SCL`) with clock-stretching support, so it needs no external I2C library (`TinyWireM` or `Wire.h`). Because the ATtiny85 has no hardware UART, the sketch supports two modes controlled by `ENABLE_DIGICDC` near the top of the file:
+
+- `ENABLE_DIGICDC 1` (default): Uses `DigiCDC` (`SerialUSB`) to expose a virtual USB serial port over `P3` and `P4` with the same interactive commands as the Nano (`r`, `p`, `pip`, `scan`, `get`, `set`, `pbp`, `<hex>`, `help`). Because `P3` and `P4` are used by USB in this mode, only `P1` works as a physical button, cycling between DisplayPort and HDMI 1.
+- `ENABLE_DIGICDC 0`: Drops the USB serial stack and frees `P3` and `P4` for three dedicated physical buttons (`P1` DisplayPort, `P3` HDMI 1, `P4` PIP on/off toggle).
 
 ![Digispark ATtiny85 Rev 3 DDC/CI Breadboard Wiring](docs/wiring_breadboard_attiny85.png)
 
@@ -98,7 +102,7 @@ The diagram is available as a vector file in [`docs/wiring_breadboard_attiny85.s
 - 1x HDMI Type-A male breakout board (2x10 header, plus an optional HDMI extension cable)
 - 2x 4.7 kΩ resistors (Yellow-Violet-Red-Gold) for I2C pull-ups (`R1`, `R2`)
 - 1x 10 kΩ resistor (Brown-Black-Orange-Gold) for the `P1` pull-down (`R3`)
-- 3x momentary push buttons
+- 3x momentary push buttons (or just 1 button on `P1` if you only plan to run in `DigiCDC` mode)
 - 1x half-size breadboard and jumper wires
 
 ### Pinout and Connections (Digispark Rev 3)
@@ -108,25 +112,30 @@ The diagram is available as a vector file in [`docs/wiring_breadboard_attiny85.s
 | `5V` | Bottom `+5V` rail | Feeds `R1`, `R2`, Button 1, and HDMI Pin 18 (spare port only) |
 | `GND` | Bottom `GND` rail | Feeds `R3`, Buttons 2 and 3, and HDMI Pin 17 |
 | `P0` (`SDA`) | HDMI Pin 16 (`SDA`) | Pull up to `5V` with a 4.7 kΩ resistor (`R1`) |
-| `P1` | Button 1 to `+5V` | DisplayPort (`0x0F`), active-HIGH with a 10 kΩ pull-down (`R3`) to `GND` |
+| `P1` | Button 1 to `+5V` | Active-HIGH with a 10 kΩ pull-down (`R3`) to `GND` (cycles DisplayPort and HDMI 1 in `DigiCDC` mode, or selects DisplayPort in 3-button mode) |
 | `P2` (`SCL`) | HDMI Pin 15 (`SCL`) | Pull up to `5V` with a 4.7 kΩ resistor (`R2`) |
-| `P3` | Button 2 to `GND` | HDMI 1 (`0x05` or `0x11`), active-LOW (`INPUT_PULLUP`) |
-| `P4` | Button 3 to `GND` | HDMI 2 (`0x06` or `0x12`), active-LOW (`INPUT_PULLUP`) |
+| `P3` | USB `D-` / Button 2 to `GND` | Used by `DigiCDC` when enabled, or HDMI 1 (`0x05` / `0x11`) when `ENABLE_DIGICDC` is `0` |
+| `P4` | USB `D+` / Button 3 to `GND` | Used by `DigiCDC` when enabled, or toggles PIP (`VCP 0xE2 = 0x10` / `0x00`) when `ENABLE_DIGICDC` is `0` |
 | `P5` | Unconnected | Acts as `RESET` on most Rev 3 boards |
 
 Two Digispark hardware quirks to keep in mind:
 
-- Why Button 1 (`P1`) is wired active-HIGH: The Digispark Rev 3 has an onboard red LED wired from `P1` to `GND`. That LED drags the ATtiny85's weak internal `INPUT_PULLUP` down to around 1.5V, so an active-LOW button on `P1` always reads as pressed. Wiring Button 1 to `+5V` with a 10 kΩ pull-down (`R3`) to `GND` avoids cutting the LED trace and lights the onboard LED when you press DisplayPort.
-- Powering the board in daily use: `P3` and `P4` are tied to the USB `D-` and `D+` fingers on the PCB. Plugging the board straight into a live PC USB port (which has 15 kΩ data pull-downs) or a fast-charging brick (which shorts `D+` and `D-` together) can interfere with Buttons 2 and 3. After flashing, power it with a power-only USB cable, a USB data blocker, or a 5V supply fed into the `5V` and `GND` header pins.
+- Why Button 1 (`P1`) is wired active-HIGH: The Digispark Rev 3 has an onboard red LED wired from `P1` to `GND`. That LED drags the ATtiny85's weak internal `INPUT_PULLUP` down to around 1.5V, so an active-LOW button on `P1` always reads as pressed. Wiring Button 1 to `+5V` with a 10 kΩ pull-down (`R3`) to `GND` avoids cutting the LED trace and lights the onboard LED when pressed.
+- USB `D-`/`D+` sharing on `P3` and `P4`: In `DigiCDC` mode (`ENABLE_DIGICDC 1`), leave Buttons 2 and 3 unpressed (or omit them) so they don't ground the USB data lines. In standalone 3-button mode (`ENABLE_DIGICDC 0`), power the board with a power-only USB cable, a USB data blocker, or a 5V supply on the `5V` and `GND` header pins so a host PC's 15 kΩ pull-downs or a fast charger's shorted data pins don't interfere with `P3` and `P4`.
 
 ### Uploading to the Digispark
 
-1. In the Arduino IDE, install **ATTinyCore** via Boards Manager (add `http://drazzy.com/package_drazzy.com_index.json` under Preferences, then install `ATTinyCore by Spence Konde`). The legacy Digistump AVR Boards package (`http://digistump.com/package_digistump_index.json`) also works.
+1. In the Arduino IDE, add the maintained Digistump Boards Manager URL under Preferences (the old `digistump.com` URL is offline):
+   ```text
+   https://raw.githubusercontent.com/ArminJo/DigistumpArduino/master/package_digistump_index.json
+   ```
+   Then open Boards Manager and install **Digistump AVR Boards** (this includes `<DigiCDC.h>` and LTO size optimization so the sketch fits in the ATtiny85's 6 KB usable flash). If you only want 3-button mode (`ENABLE_DIGICDC 0`), `ATTinyCore` also works.
 2. Open [`firmware/odyssey_ddc_switcher_attiny85/odyssey_ddc_switcher_attiny85.ino`](firmware/odyssey_ddc_switcher_attiny85/odyssey_ddc_switcher_attiny85.ino).
-3. Set `ODYSSEY_FIRMWARE_1009_PLUS` near the top (`0` for `0x05`/`0x06` on older firmware, or `1` for `0x11`/`0x12` on firmware `1009.2` and newer). If you aren't sure which your monitor uses, check once with the Nano variant's `r` command or try `0` and flip to `1` if HDMI 1 and 2 don't switch.
-4. Under **Tools**, pick `ATtiny85 (Micronucleus / DigiSpark)` at `16 MHz` under ATTinyCore (or `Digispark (Default - 16.5mhz)` under Digistump).
+3. Choose `ENABLE_DIGICDC` (`1` for virtual USB serial + `P1` DisplayPort/HDMI 1 cycle button, `0` for 3 dedicated buttons) and set `ODYSSEY_FIRMWARE_1009_PLUS` (`0` for `0x05`, `1` for `0x11`).
+4. Under **Tools -> Board**, select `Digispark (Default - 16.5mhz)`.
 5. Leave the Digispark unplugged and click **Upload**.
 6. When the Arduino IDE prompts `Plug in device now...`, plug the Digispark into your computer's USB port (don't press Buttons 2 or 3 while it uploads) and wait a few seconds for Micronucleus to finish.
+7. With `ENABLE_DIGICDC 1`, wait about 5 seconds for Micronucleus to hand off to the sketch, then open the virtual COM port (e.g. `/dev/ttyACM0` on Linux) in the Serial Monitor. Baud rate doesn't matter for USB CDC, and you can use the same `r`, `p`, `pip`, `scan`, `get`, `set`, `pbp`, and `<hex>` commands as the Nano. (Note: Low-speed V-USB CDC works cleanly on Linux, while modern Windows hosts can occasionally reject it without legacy Digistump/libusb CDC drivers.)
 
 ---
 
@@ -174,7 +183,7 @@ On the 57" G95NC, `0xE2` and `0xE3` generally require firmware `1009.2` or newer
 - If `EDID (0x50)` says `NOT FOUND` on the Nano, double-check `A4` (SDA) to Pin 16, `A5` (SCL) to Pin 15, `GND` to Pin 17, `5V` to Pin 18, and both 4.7 kΩ pull-ups to `5V`. It's very easy to swap `SDA` and `SCL`.
 - If `EDID (0x50)` is `OK` but `DDC/CI (0x37)` says `NOT FOUND`, make sure the monitor isn't in deep standby (DDC/CI goes to sleep when the panel is off), or try a different HDMI port on the monitor.
 - If uploading fails on an Arduino Nano clone, switch the processor in the Arduino IDE to `ATmega328P (Old Bootloader)`.
-- On the Digispark, if DisplayPort works (`0x0F`) but HDMI 1 and 2 do nothing, flip `ODYSSEY_FIRMWARE_1009_PLUS` between `0` and `1` and re-upload. If Buttons 2 and 3 behave strangely or trigger together, unplug the USB tongue from any active PC port or fast-charging brick and power the board through a power-only USB cable or the `5V`/`GND` header pins. Also remember the Digispark's Micronucleus bootloader pauses roughly 5 seconds on power-up before running the sketch.
+- On the Digispark, if DisplayPort works (`0x0F`) but HDMI 1 does nothing, flip `ODYSSEY_FIRMWARE_1009_PLUS` between `0` and `1` and re-upload. If Buttons 2 and 3 behave strangely or trigger together in 3-button mode, unplug the USB tongue from any active PC port or fast-charging brick and power the board through a power-only USB cable or the `5V`/`GND` header pins. Also remember the Digispark's Micronucleus bootloader pauses roughly 5 seconds on power-up before running the sketch.
 
 ## Layout
 

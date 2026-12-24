@@ -12,17 +12,18 @@
  *   5V       -> HDMI Pin 18 (+5V Power, spare port only)
  *
  * Push Buttons (momentary switch between pin and GND, using INPUT_PULLUP):
- *   D4 -> DisplayPort (0x0F)
- *   D5 -> HDMI 1      (0x05, or 0x11 on some firmware revisions)
- *   D6 -> HDMI 2      (0x06, or 0x12 on some firmware revisions)
+ *   D4 -> DisplayPort (VCP 0x60 = 0x0F)
+ *   D5 -> HDMI 1      (VCP 0x60 = 0x05, or 0x11 on some firmware revisions)
+ *   D6 -> Toggle PIP  (VCP 0xE2 = 0x10 / 0x00)
  *
  * Serial Monitor (115200 baud) commands:
  *   r               -> Read current VCP 0x60 (Input Source)
- *   p               -> Read current VCP 0xE2 (Samsung PBP Layout)
+ *   p               -> Read current VCP 0xE2 (Samsung PBP/PIP Layout)
+ *   pip             -> Toggle PIP on/off (VCP 0xE2 = 0x10 / 0x00)
  *   scan            -> Check I2C connectivity to EDID (0x50) and DDC/CI (0x37)
  *   get <vcp>       -> Read any VCP code in hex (e.g. "get 10", "get 0xE2")
  *   set <vcp> <val> -> Write a 16-bit hex value to any VCP code (e.g. "set E3 0110")
- *   pbp <hex>       -> Shortcut for "set E2 <hex>" (e.g. "pbp 00", "pbp 03")
+ *   pbp <hex>       -> Shortcut for "set E2 <hex>" (e.g. "pbp 00", "pbp 03", "pbp 10")
  *   <hex>           -> Shortcut for "set 60 <hex>" (e.g. "0F", "05", "11")
  *   help            -> Print available commands
  *
@@ -36,8 +37,10 @@ static const uint8_t I2C_ADDR_EDID   = 0x50;  // Monitor EDID EEPROM
 static const uint8_t I2C_ADDR_DDC_CI = 0x37;  // DDC/CI command interface (write byte 0x6E)
 
 // VESA MCCS & Samsung vendor VCP feature codes
-static const uint8_t VCP_INPUT_SOURCE = 0x60; // Standard Input Source Select
-static const uint8_t VCP_SAMSUNG_PBP  = 0xE2; // Samsung PBP/PIP Layout Mode
+static const uint8_t  VCP_INPUT_SOURCE = 0x60; // Standard Input Source Select
+static const uint8_t  VCP_SAMSUNG_PBP  = 0xE2; // Samsung PBP/PIP Layout Mode
+static const uint16_t VAL_PBP_OFF      = 0x00;
+static const uint16_t VAL_PIP_ON       = 0x10;
 
 // Debounce window in milliseconds.
 static const uint32_t DEBOUNCE_MS = 60;
@@ -49,6 +52,7 @@ struct SourceTrigger {
   uint8_t pin;
   uint8_t vcpCode;
   uint16_t value;
+  bool isPipToggle;
   const char* label;
   bool lastReading;
   bool stableState;
@@ -64,15 +68,16 @@ struct SourceTrigger {
 // Tip: Switch inputs manually with the monitor joystick and type 'r' in
 // Serial Monitor to verify the exact hex values for your firmware.
 SourceTrigger triggers[] = {
-  { 4, VCP_INPUT_SOURCE, 0x0F, "DisplayPort", HIGH, HIGH, 0 },
-  { 5, VCP_INPUT_SOURCE, 0x05, "HDMI 1",      HIGH, HIGH, 0 },
-  { 6, VCP_INPUT_SOURCE, 0x06, "HDMI 2",      HIGH, HIGH, 0 },
+  { 4, VCP_INPUT_SOURCE, 0x0F,       false, "DisplayPort", HIGH, HIGH, 0 },
+  { 5, VCP_INPUT_SOURCE, 0x05,       false, "HDMI 1",      HIGH, HIGH, 0 },
+  { 6, VCP_SAMSUNG_PBP,  VAL_PIP_ON, true,  "PIP Toggle",  HIGH, HIGH, 0 },
   // Optional extra triggers (uncomment and wire to D7/D8 -> GND):
-  // { 7, VCP_INPUT_SOURCE, 0x01, "HDMI 3",      HIGH, HIGH, 0 },
-  // { 8, VCP_SAMSUNG_PBP,  0x03, "PBP 50/50",   HIGH, HIGH, 0 },
+  // { 7, VCP_INPUT_SOURCE, 0x06,       false, "HDMI 2",      HIGH, HIGH, 0 },
+  // { 8, VCP_SAMSUNG_PBP,  0x03,       false, "PBP 50/50",   HIGH, HIGH, 0 },
 };
 
 static const uint8_t NUM_TRIGGERS = sizeof(triggers) / sizeof(triggers[0]);
+static bool pipEnabled = false;
 
 // Low-level DDC/CI helpers
 
@@ -202,7 +207,8 @@ void printBusStatus() {
 void printHelp() {
   Serial.println(F("Commands:"));
   Serial.println(F("  r               Read input source (VCP 0x60)"));
-  Serial.println(F("  p               Read PBP layout (VCP 0xE2)"));
+  Serial.println(F("  p               Read PBP/PIP layout (VCP 0xE2)"));
+  Serial.println(F("  pip             Toggle PIP on/off (VCP 0xE2 = 0x10 / 0x00)"));
   Serial.println(F("  scan            Check EDID (0x50) and DDC/CI (0x37)"));
   Serial.println(F("  get <vcp>       Read any VCP code in hex (e.g. get 10)"));
   Serial.println(F("  set <vcp> <val> Write 16-bit hex value (e.g. set E3 0110)"));
@@ -289,6 +295,20 @@ void writeAndPrintVcp(uint8_t vcpCode, uint16_t value) {
   setVcp(vcpCode, value);
 }
 
+// Queries VCP 0xE2 first (low byte is 0x00 when off, e.g. 0x3900 / 0x3910)
+// and falls back to local state if the read fails.
+void togglePip() {
+  uint16_t cur = 0;
+  if (getVcp(VCP_SAMSUNG_PBP, cur)) {
+    pipEnabled = ((cur & 0xFF) != VAL_PBP_OFF);
+  }
+  pipEnabled = !pipEnabled;
+  const uint16_t target = pipEnabled ? VAL_PIP_ON : VAL_PBP_OFF;
+  Serial.print(F("PIP -> "));
+  Serial.println(pipEnabled ? F("ON (0x10)") : F("OFF (0x00)"));
+  setVcp(VCP_SAMSUNG_PBP, target);
+}
+
 void handleSerialCommand() {
   if (!Serial.available()) return;
 
@@ -311,6 +331,8 @@ void handleSerialCommand() {
     readAndPrintVcp(VCP_INPUT_SOURCE);
   } else if (eqIgnoreCase(tok1, "p") && !has2) {
     readAndPrintVcp(VCP_SAMSUNG_PBP);
+  } else if (eqIgnoreCase(tok1, "pip") && !has2) {
+    togglePip();
   } else if (eqIgnoreCase(tok1, "scan") && !has2) {
     Serial.println(F("Scanning HDMI DDC bus..."));
     printBusStatus();
@@ -381,16 +403,23 @@ void loop() {
     if ((now - t.lastChangeMs) >= DEBOUNCE_MS && reading != t.stableState) {
       t.stableState = reading;
       if (t.stableState == LOW) {
-        Serial.print(F("Trigger [D"));
-        Serial.print(t.pin);
-        Serial.print(F("] -> "));
-        Serial.print(t.label);
-        Serial.print(F(" (VCP "));
-        printHexByte(t.vcpCode);
-        Serial.print(F(" = "));
-        printHex16(t.value);
-        Serial.println(F(")"));
-        setVcp(t.vcpCode, t.value);
+        if (t.isPipToggle) {
+          Serial.print(F("Trigger [D"));
+          Serial.print(t.pin);
+          Serial.print(F("] -> "));
+          togglePip();
+        } else {
+          Serial.print(F("Trigger [D"));
+          Serial.print(t.pin);
+          Serial.print(F("] -> "));
+          Serial.print(t.label);
+          Serial.print(F(" (VCP "));
+          printHexByte(t.vcpCode);
+          Serial.print(F(" = "));
+          printHex16(t.value);
+          Serial.println(F(")"));
+          setVcp(t.vcpCode, t.value);
+        }
       }
     }
   }

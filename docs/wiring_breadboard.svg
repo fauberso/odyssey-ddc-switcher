@@ -689,7 +689,7 @@
 <text x="714.0" y="578.0" text-anchor="middle" font-size="10" font-weight="800" fill="#0F172A">HDMI 1</text>
 <text x="714.0" y="590.0" text-anchor="middle" font-size="8.5" font-weight="600" fill="#475569">D5 (0x05)</text>
 </g>
-<g id="btn-HDMI 2">
+<g id="btn-PIP Toggle">
 <line x1="786.0" y1="284.0" x2="786.0" y2="297.0" stroke="#94A3B8" stroke-width="3.2" stroke-linecap="round"/>
 <line x1="786.0" y1="356.0" x2="786.0" y2="343.0" stroke="#94A3B8" stroke-width="3.2" stroke-linecap="round"/>
 <circle cx="786.0" cy="284.0" r="2.8" fill="#475569"/>
@@ -707,8 +707,8 @@
 <circle cx="806.5" cy="316.5" r="5.5" fill="#FFFFFF" fill-opacity="0.16"/>
 <line x1="810.0" y1="540.0" x2="810.0" y2="564.0" stroke="#0891B2" stroke-width="1.3" stroke-dasharray="2.5,2.5"/>
 <rect x="772.0" y="564.0" width="76" height="32" rx="6" fill="#FFFFFF" stroke="#0891B2" stroke-width="1.5" filter="url(#shadow)"/>
-<text x="810.0" y="578.0" text-anchor="middle" font-size="10" font-weight="800" fill="#0F172A">HDMI 2</text>
-<text x="810.0" y="590.0" text-anchor="middle" font-size="8.5" font-weight="600" fill="#475569">D6 (0x06)</text>
+<text x="810.0" y="578.0" text-anchor="middle" font-size="10" font-weight="800" fill="#0F172A">PIP Toggle</text>
+<text x="810.0" y="590.0" text-anchor="middle" font-size="8.5" font-weight="600" fill="#475569">D6 (0xE2)</text>
 </g>
 <g id="hdmi-breakout">
 <rect x="360.0" y="752.0" width="114" height="68" rx="3" fill="url(#goldPlugGrad)" stroke="#8A6920" stroke-width="1.6" filter="url(#shadow)"/>
@@ -922,7 +922,7 @@
 <rect x="944" y="350" width="18" height="6" rx="3" fill="#0891B2"/>
 <text x="970" y="357" font-size="11" font-weight="800" fill="#0F172A">D6</text>
 <text x="1042" y="357" font-size="10.8" font-weight="600" fill="#334155">→ Button 3 to GND</text>
-<text x="1042" y="370" font-size="9.3" fill="#64748B">HDMI 2 (0x06 / 0x12)</text>
+<text x="1042" y="370" font-size="9.3" fill="#64748B">PIP Toggle (0xE2: 0x10 / 0x00)</text>
 <rect x="928" y="418" width="356" height="164" rx="10" fill="#FFFFFF" stroke="#CBD5E1" stroke-width="1.5" filter="url(#shadow)"/>
 <text x="944" y="444" font-size="12.5" font-weight="800" fill="#0F172A">Parts</text>
 <line x1="944" y1="453" x2="1268" y2="453" stroke="#E2E8F0" stroke-width="1.2"/>
