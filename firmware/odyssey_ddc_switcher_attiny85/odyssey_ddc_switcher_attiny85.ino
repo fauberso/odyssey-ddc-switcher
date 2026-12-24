@@ -3,41 +3,35 @@
  *
  * Uses a Digispark ATtiny85 Rev 3 board + HDMI breakout board plugged into a
  * spare HDMI port to switch monitor inputs, toggle PIP, and probe VCP registers
- * via VESA DDC/CI (I2C @ 0x37). Implements an open-drain software I2C master on
- * P0 (SDA) and P2 (SCL) with clock-stretching support, so no external I2C
- * library is required.
+ * via VESA DDC/CI (I2C @ 0x37). Uses direct Port B register access and a tiny
+ * SerialUSB.write()-only command handler so the sketch fits comfortably inside
+ * the ATtiny85's ~6 KB usable flash alongside DigiCDC.
  *
  * Two modes (controlled by ENABLE_DIGICDC below):
  *
  *   ENABLE_DIGICDC = 1 (default):
  *     - Virtual USB serial via <DigiCDC.h> (SerialUSB) over P3 (D-) and P4 (D+).
- *     - Supports interactive commands: r, p, pip, scan, get <vcp>,
- *       set <vcp> <val>, pbp <hex>, <hex>, help.
- *     - Because DigiCDC uses P3 and P4 for USB, only P1 is used as a physical
- *       push button (cycles DisplayPort <-> HDMI 1). Do not press any buttons
- *       wired to P3/P4 while USB serial is active.
- *     - Requires Digistump AVR Boards (ArminJo/DigistumpArduino) for <DigiCDC.h>.
+ *     - Commands: r, p, pip, scan, get <vcp>, set <vcp> <val>, pbp <hex>, <hex>, ?
+ *     - P1 acts as a single push button cycling DisplayPort <-> HDMI 1.
+ *     - Do not press buttons wired to P3/P4 while USB serial is active.
  *
  *   ENABLE_DIGICDC = 0 (standalone 3-button mode):
- *     - No USB serial stack; frees P3 and P4 for three dedicated buttons:
+ *     - Drops the USB serial stack (~3.5 KB flash saved) and frees P3/P4:
  *         P1 -> Button 1 to +5V (DisplayPort, active-HIGH + 10k pull-down R3)
- *         P3 -> Button 2 to GND (HDMI 1, active-LOW, INPUT_PULLUP)
- *         P4 -> Button 3 to GND (Toggle PIP on/off, active-LOW, INPUT_PULLUP)
- *
- * Digispark ATtiny85 Rev 3 Pinout:
- *   5V  -> Bottom +5V rail (+ HDMI Pin 18, spare port only)
- *   GND -> Bottom GND rail (+ HDMI Pin 17)
- *   P0  -> HDMI Pin 16 (DDC SDA) [with 4.7k pull-up R1 to 5V]
- *   P1  -> Button 1 -> 5V (active-HIGH with 10k pull-down R3 to GND)
- *   P2  -> HDMI Pin 15 (DDC SCL) [with 4.7k pull-up R2 to 5V]
- *   P3  -> USB D- (DigiCDC when enabled; Button 2 -> GND when disabled)
- *   P4  -> USB D+ (DigiCDC when enabled; Button 3 -> GND when disabled)
- *   P5  -> Unused (RESET on most Rev 3 clones)
+ *         P3 -> Button 2 to GND (HDMI 1, active-LOW, internal pull-up)
+ *         P4 -> Button 3 to GND (Toggle PIP on/off, active-LOW, internal pull-up)
  *
  * License: MIT
  */
 
 #include <Arduino.h>
+
+#ifdef __AVR__
+#include <avr/pgmspace.h>
+#else
+#define PSTR(s) (s)
+#define pgm_read_byte(p) (*(const uint8_t*)(p))
+#endif
 
 // Set to 1 for DigiCDC virtual USB serial (SerialUSB) + P1 DP/HDMI1 cycle button.
 // Set to 0 for standalone 3-button mode (P1=DP, P3=HDMI 1, P4=PIP toggle).
@@ -60,27 +54,26 @@ static const uint16_t VAL_DP      = 0x0F;
 static const uint16_t VAL_PBP_OFF = 0x00;
 static const uint16_t VAL_PIP_ON  = 0x10;
 
-// Digispark ATtiny85 pin numbers (P0..P4)
-static const uint8_t PIN_SDA       = 0; // P0 (PB0)
-static const uint8_t PIN_BTN_DP    = 1; // P1 (PB1, active-HIGH due to onboard LED)
-static const uint8_t PIN_SCL       = 2; // P2 (PB2)
-static const uint8_t PIN_BTN_HDMI1 = 3; // P3 (PB3, USB D- when DigiCDC enabled)
-static const uint8_t PIN_BTN_PIP   = 4; // P4 (PB4, USB D+ when DigiCDC enabled)
+// Port B bit positions on ATtiny85 (Digispark P0..P4)
+static const uint8_t BIT_SDA   = 0; // P0 (PB0)
+static const uint8_t BIT_BTN1  = 1; // P1 (PB1, active-HIGH due to onboard LED)
+static const uint8_t BIT_SCL   = 2; // P2 (PB2)
+static const uint8_t BIT_BTN2  = 3; // P3 (PB3, USB D- when DigiCDC enabled)
+static const uint8_t BIT_BTN3  = 4; // P4 (PB4, USB D+ when DigiCDC enabled)
 
 // DDC/CI constants
-static const uint8_t I2C_ADDR_EDID    = 0x50; // Monitor EDID EEPROM
-static const uint8_t I2C_ADDR_DDC_CI  = 0x37; // 7-bit address (write 0x6E, read 0x6F)
+static const uint8_t I2C_ADDR_EDID    = 0x50;
+static const uint8_t I2C_ADDR_DDC_CI  = 0x37; // write 0x6E, read 0x6F
 static const uint8_t VCP_INPUT_SOURCE = 0x60;
 static const uint8_t VCP_SAMSUNG_PBP  = 0xE2;
 
 // Timing constants
 static const uint8_t  I2C_HALF_DELAY_US = 12; // ~40 kHz
-static const uint32_t DEBOUNCE_MS       = 60;
+static const uint16_t DEBOUNCE_MS       = 60;
 static const uint8_t  MAX_TX_ATTEMPTS   = 2;
 
 static bool pipEnabled = false;
 
-// Keep USB alive during delays when DigiCDC is enabled
 inline void waitMs(uint16_t ms) {
 #if ENABLE_DIGICDC
   SerialUSB.delay(ms);
@@ -95,34 +88,26 @@ inline void usbRefresh() {
 #endif
 }
 
-// Open-drain software I2C master (never drives pins OUTPUT HIGH)
+// Open-drain software I2C master using atomic single-bit Port B ops (SBI/CBI)
+// so V-USB interrupts on PB3/PB4 are never raced.
 
-inline void sdaLow() {
-  digitalWrite(PIN_SDA, LOW);
-  pinMode(PIN_SDA, OUTPUT);
-}
-
-inline void sdaRelease() {
-  pinMode(PIN_SDA, INPUT);
-  digitalWrite(PIN_SDA, LOW);
-}
-
-inline void sclLow() {
-  digitalWrite(PIN_SCL, LOW);
-  pinMode(PIN_SCL, OUTPUT);
-}
+inline void sdaLow()     { DDRB |=  (uint8_t)(1 << BIT_SDA); }
+inline void sdaRelease() { DDRB &= (uint8_t)~(1 << BIT_SDA); }
+inline void sclLow()     { DDRB |=  (uint8_t)(1 << BIT_SCL); }
 
 inline void sclRelease() {
-  pinMode(PIN_SCL, INPUT);
-  digitalWrite(PIN_SCL, LOW);
+  DDRB &= (uint8_t)~(1 << BIT_SCL);
   // Support clock stretching while staying well under V-USB's 10 ms service window
   uint16_t timeout = 400;
-  while (digitalRead(PIN_SCL) == LOW && --timeout > 0) {
+  while ((PINB & (1 << BIT_SCL)) == 0 && --timeout > 0) {
     delayMicroseconds(5);
   }
 }
 
 void i2cInit() {
+  // Keep PORTB output latch low on PB0/PB2 so toggling DDRB acts as open-drain
+  PORTB &= (uint8_t)~(1 << BIT_SDA);
+  PORTB &= (uint8_t)~(1 << BIT_SCL);
   sdaRelease();
   sclRelease();
 }
@@ -149,23 +134,18 @@ void i2cStop() {
 
 bool i2cWriteByte(uint8_t data) {
   for (uint8_t mask = 0x80; mask != 0; mask >>= 1) {
-    if (data & mask) {
-      sdaRelease();
-    } else {
-      sdaLow();
-    }
+    if (data & mask) sdaRelease();
+    else sdaLow();
     delayMicroseconds(I2C_HALF_DELAY_US);
     sclRelease();
     delayMicroseconds(I2C_HALF_DELAY_US);
     sclLow();
   }
-
-  // 9th clock cycle: sample ACK (LOW = ACK, HIGH = NACK)
   sdaRelease();
   delayMicroseconds(I2C_HALF_DELAY_US);
   sclRelease();
   delayMicroseconds(I2C_HALF_DELAY_US);
-  const bool ack = (digitalRead(PIN_SDA) == LOW);
+  const bool ack = ((PINB & (1 << BIT_SDA)) == 0);
   sclLow();
   delayMicroseconds(I2C_HALF_DELAY_US);
   return ack;
@@ -179,18 +159,11 @@ uint8_t i2cReadByte(bool sendAck) {
     delayMicroseconds(I2C_HALF_DELAY_US);
     sclRelease();
     delayMicroseconds(I2C_HALF_DELAY_US);
-    if (digitalRead(PIN_SDA) == HIGH) {
-      data |= 1;
-    }
+    if ((PINB & (1 << BIT_SDA)) != 0) data |= 1;
     sclLow();
   }
-
-  // 9th clock cycle: master drives ACK (LOW) or NACK (HIGH)
-  if (sendAck) {
-    sdaLow();
-  } else {
-    sdaRelease();
-  }
+  if (sendAck) sdaLow();
+  else sdaRelease();
   delayMicroseconds(I2C_HALF_DELAY_US);
   sclRelease();
   delayMicroseconds(I2C_HALF_DELAY_US);
@@ -209,93 +182,68 @@ bool pingI2C(uint8_t addr) {
 }
 #endif
 
-// VESA DDC/CI "Set VCP Feature" (Command 0x03)
-// Wire format: [0x6E] 0x51 0x84 0x03 <vcp> <valHi> <valLo> <xor_checksum>
-bool sendSetVcpOnce(uint8_t vcpCode, uint16_t value) {
-  const uint8_t destWrite = (uint8_t)(I2C_ADDR_DDC_CI << 1); // 0x6E
-  const uint8_t valHi = (uint8_t)((value >> 8) & 0xFF);
-  const uint8_t valLo = (uint8_t)(value & 0xFF);
-  const uint8_t chk = destWrite ^ 0x51 ^ 0x84 ^ 0x03 ^ vcpCode ^ valHi ^ valLo;
-
-  const uint8_t packet[8] = {
-    destWrite, 0x51, 0x84, 0x03, vcpCode, valHi, valLo, chk,
-  };
-
+bool sendBytes(const uint8_t* buf, uint8_t len) {
   i2cStart();
   bool ok = true;
-  for (uint8_t i = 0; i < sizeof(packet); ++i) {
-    if (!i2cWriteByte(packet[i])) {
+  for (uint8_t i = 0; i < len; ++i) {
+    if (!i2cWriteByte(buf[i])) {
       ok = false;
       break;
     }
   }
   i2cStop();
-
-  // VESA DDC/CI spec requires >= 50 ms after a Set VCP command
-  waitMs(60);
   return ok;
 }
 
+// VESA DDC/CI "Set VCP Feature" (Command 0x03)
 bool setVcp(uint8_t vcpCode, uint16_t value) {
+  const uint8_t destWrite = (uint8_t)(I2C_ADDR_DDC_CI << 1); // 0x6E
+  const uint8_t valHi = (uint8_t)(value >> 8);
+  const uint8_t valLo = (uint8_t)(value & 0xFF);
+  const uint8_t pkt[8] = {
+    destWrite, 0x51, 0x84, 0x03, vcpCode, valHi, valLo,
+    (uint8_t)(destWrite ^ 0x51 ^ 0x84 ^ 0x03 ^ vcpCode ^ valHi ^ valLo)
+  };
+
   for (uint8_t attempt = 0; attempt < MAX_TX_ATTEMPTS; ++attempt) {
-    if (sendSetVcpOnce(vcpCode, value)) {
-      return true;
-    }
-    waitMs(50);
+    const bool ok = sendBytes(pkt, sizeof(pkt));
+    waitMs(60);
+    if (ok) return true;
   }
   return false;
 }
 
 // VESA DDC/CI "Get VCP Feature" (Command 0x01)
-// Request: [0x6E] 0x51 0x82 0x01 <vcp> <xor_checksum>
-// Reply:   [0x6F] 0x6E 0x88 0x02 <rc> <vcp> <type> <mh> <ml> <sh> <sl> <chk>
 bool getVcp(uint8_t vcpCode, uint16_t& currentVal, uint16_t* maxVal) {
   const uint8_t destWrite = (uint8_t)(I2C_ADDR_DDC_CI << 1); // 0x6E
-  const uint8_t chk = destWrite ^ 0x51 ^ 0x82 ^ 0x01 ^ vcpCode;
-  const uint8_t req[6] = { destWrite, 0x51, 0x82, 0x01, vcpCode, chk };
+  const uint8_t req[6] = {
+    destWrite, 0x51, 0x82, 0x01, vcpCode,
+    (uint8_t)(destWrite ^ 0x51 ^ 0x82 ^ 0x01 ^ vcpCode)
+  };
+  if (!sendBytes(req, sizeof(req))) return false;
 
-  i2cStart();
-  bool ok = true;
-  for (uint8_t i = 0; i < sizeof(req); ++i) {
-    if (!i2cWriteByte(req[i])) {
-      ok = false;
-      break;
-    }
-  }
-  i2cStop();
-  if (!ok) return false;
-
-  // VESA DDC/CI spec requires >= 40 ms wait before reading the reply
   waitMs(50);
 
   uint8_t buf[11];
   i2cStart();
-  if (!i2cWriteByte((uint8_t)(destWrite | 0x01))) { // 0x6F read address
+  if (!i2cWriteByte((uint8_t)(destWrite | 0x01))) {
     i2cStop();
     return false;
   }
   for (uint8_t i = 0; i < 11; ++i) {
-    buf[i] = i2cReadByte(i < 10); // ACK first 10 bytes, NACK final checksum byte
+    buf[i] = i2cReadByte(i < 10);
   }
   i2cStop();
 
   uint8_t rchk = 0x50;
-  for (uint8_t i = 0; i < 10; ++i) {
-    rchk ^= buf[i];
-  }
-  if (rchk != buf[10] || buf[2] != 0x02 || buf[3] != 0x00) {
-    return false;
-  }
+  for (uint8_t i = 0; i < 10; ++i) rchk ^= buf[i];
+  if (rchk != buf[10] || buf[2] != 0x02 || buf[3] != 0x00) return false;
 
-  if (maxVal != NULL) {
-    *maxVal = ((uint16_t)buf[6] << 8) | buf[7];
-  }
+  if (maxVal != NULL) *maxVal = ((uint16_t)buf[6] << 8) | buf[7];
   currentVal = ((uint16_t)buf[8] << 8) | buf[9];
   return true;
 }
 
-// Queries VCP 0xE2 first (low byte is 0x00 when off, e.g. 0x3900 / 0x3910)
-// and falls back to local state if the read fails.
 bool togglePip() {
   uint16_t cur = 0;
   if (getVcp(VCP_SAMSUNG_PBP, cur, NULL)) {
@@ -307,177 +255,152 @@ bool togglePip() {
 
 #if ENABLE_DIGICDC
 
-// Compact SerialUSB formatting and parsing (no String or strtoul to fit ATtiny85 flash)
+// Ultra-compact SerialUSB.write()-only I/O (avoids linking Arduino Print/32-bit div)
 
-void printHexByte(uint8_t val) {
-  SerialUSB.print(F("0x"));
-  if (val < 0x10) SerialUSB.print('0');
-  SerialUSB.print(val, HEX);
+void putPgm(const char* p) {
+  uint8_t c;
+  while ((c = pgm_read_byte(p++)) != 0) {
+    SerialUSB.write(c);
+  }
 }
 
-void printHex16(uint16_t val) {
-  SerialUSB.print(F("0x"));
-  if (val > 0xFF) {
-    if (val < 0x1000) SerialUSB.print('0');
-  } else if (val < 0x10) {
-    SerialUSB.print('0');
-  }
-  SerialUSB.print(val, HEX);
+void putHexNib(uint8_t n) {
+  n &= 0x0F;
+  SerialUSB.write((uint8_t)(n < 10 ? ('0' + n) : ('A' + n - 10)));
+}
+
+void putHex8(uint8_t v) {
+  putHexNib((uint8_t)(v >> 4));
+  putHexNib(v);
+}
+
+void putHex16(uint16_t v) {
+  if (v > 0xFF) putHex8((uint8_t)(v >> 8));
+  putHex8((uint8_t)(v & 0xFF));
+}
+
+void putOk(bool ok) {
+  putPgm(ok ? PSTR(" OK\n") : PSTR(" NO\n"));
 }
 
 void printBusStatus() {
-  SerialUSB.print(F("EDID 0x50: "));
-  SerialUSB.println(pingI2C(I2C_ADDR_EDID) ? F("OK") : F("NO"));
-  SerialUSB.print(F("DDC  0x37: "));
-  SerialUSB.println(pingI2C(I2C_ADDR_DDC_CI) ? F("OK") : F("NO"));
+  putPgm(PSTR("50:"));
+  putOk(pingI2C(I2C_ADDR_EDID));
+  putPgm(PSTR("37:"));
+  putOk(pingI2C(I2C_ADDR_DDC_CI));
 }
 
-void printHelp() {
-  SerialUSB.println(F("r | p | pip | scan | get <vcp> | set <vcp> <val> | pbp <hex> | <hex>"));
+bool atEnd(const char* p) {
+  while (*p == ' ' || *p == '\t') ++p;
+  return *p == '\0';
 }
 
-bool eqIgnoreCase(const char* a, const char* b) {
-  while (*a && *b) {
-    char ca = (*a >= 'A' && *a <= 'Z') ? (char)(*a + ('a' - 'A')) : *a;
-    char cb = (*b >= 'A' && *b <= 'Z') ? (char)(*b + ('a' - 'A')) : *b;
-    if (ca != cb) return false;
-    ++a;
-    ++b;
-  }
-  return *a == '\0' && *b == '\0';
-}
-
-bool nextToken(const char*& p, char* out, uint8_t outSize) {
-  while (*p == ' ' || *p == '\t' || *p == '\r' || *p == '\n') ++p;
-  if (*p == '\0') {
-    out[0] = '\0';
-    return false;
-  }
-  uint8_t i = 0;
-  while (*p && *p != ' ' && *p != '\t' && *p != '\r' && *p != '\n') {
-    if (i + 1 < outSize) out[i++] = *p;
-    ++p;
-  }
-  out[i] = '\0';
-  return true;
-}
-
-bool parseHexUint16(const char* s, uint16_t& out) {
-  if (s == NULL || *s == '\0') return false;
-  if (s[0] == '0' && (s[1] == 'x' || s[1] == 'X')) s += 2;
-  if (*s == '\0') return false;
-
-  uint32_t acc = 0;
-  while (*s) {
-    const char c = *s++;
-    uint8_t nib = 0;
+// Parses 1..4 lowercase hex digits (optional 0x prefix) and advances p
+bool parseNextHex(const char*& p, uint16_t& out) {
+  while (*p == ' ' || *p == '\t') ++p;
+  if (*p == '\0') return false;
+  if (p[0] == '0' && p[1] == 'x') p += 2;
+  uint16_t acc = 0;
+  uint8_t digits = 0;
+  while (*p && *p != ' ' && *p != '\t') {
+    const char c = *p++;
+    uint8_t nib;
     if (c >= '0' && c <= '9') nib = (uint8_t)(c - '0');
     else if (c >= 'a' && c <= 'f') nib = (uint8_t)(c - 'a' + 10);
-    else if (c >= 'A' && c <= 'F') nib = (uint8_t)(c - 'A' + 10);
     else return false;
-    acc = (acc << 4) | nib;
-    if (acc > 0xFFFFUL) return false;
+    if (++digits > 4) return false;
+    acc = (uint16_t)((acc << 4) | nib);
   }
-  out = (uint16_t)acc;
+  if (digits == 0) return false;
+  out = acc;
   return true;
 }
 
-bool parseHexByte(const char* s, uint8_t& out) {
-  uint16_t tmp = 0;
-  if (!parseHexUint16(s, tmp) || tmp > 0xFF) return false;
-  out = (uint8_t)tmp;
-  return true;
+void skipWord(const char*& p) {
+  while (*p && *p != ' ' && *p != '\t') ++p;
 }
 
 void readAndPrintVcp(uint8_t vcpCode) {
   uint16_t cur = 0;
   uint16_t maxVal = 0;
+  putHex8(vcpCode);
   if (getVcp(vcpCode, cur, &maxVal)) {
-    SerialUSB.print(F("VCP "));
-    printHexByte(vcpCode);
-    SerialUSB.print(F(" = "));
-    printHex16(cur);
-    SerialUSB.print(F(" (max "));
-    printHex16(maxVal);
-    SerialUSB.println(')');
+    SerialUSB.write('=');
+    putHex16(cur);
+    SerialUSB.write('/');
+    putHex16(maxVal);
+    SerialUSB.write('\n');
   } else {
-    SerialUSB.println(F("GetVCP failed"));
+    putPgm(PSTR(" ERR\n"));
   }
 }
 
 void writeAndPrintVcp(uint8_t vcpCode, uint16_t value) {
-  SerialUSB.print(F("Set "));
-  printHexByte(vcpCode);
-  SerialUSB.print(F(" -> "));
-  printHex16(value);
-  SerialUSB.println(setVcp(vcpCode, value) ? F(" OK") : F(" NACK"));
+  putHex8(vcpCode);
+  SerialUSB.write('>');
+  putHex16(value);
+  putOk(setVcp(vcpCode, value));
 }
 
-void processSerialLine(const char* line) {
-  const char* p = line;
-  char tok1[10];
-  char tok2[10];
-  char tok3[10];
-  char extra[4];
+void processSerialLine(const char* p) {
+  while (*p == ' ' || *p == '\t') ++p;
+  if (*p == '\0') return;
 
-  if (!nextToken(p, tok1, sizeof(tok1))) return;
-  const bool has2 = nextToken(p, tok2, sizeof(tok2));
-  const bool has3 = has2 ? nextToken(p, tok3, sizeof(tok3)) : false;
-  const bool hasExtra = has3 ? nextToken(p, extra, sizeof(extra)) : false;
-
-  if (eqIgnoreCase(tok1, "r") && !has2) {
+  if (p[0] == 'r' && atEnd(p + 1)) {
     readAndPrintVcp(VCP_INPUT_SOURCE);
-  } else if (eqIgnoreCase(tok1, "p") && !has2) {
+  } else if (p[0] == 'p' && atEnd(p + 1)) {
     readAndPrintVcp(VCP_SAMSUNG_PBP);
-  } else if (eqIgnoreCase(tok1, "pip") && !has2) {
+  } else if (p[0] == 'p' && p[1] == 'i' && p[2] == 'p' && atEnd(p + 3)) {
     const bool ok = togglePip();
-    SerialUSB.print(F("PIP -> "));
-    SerialUSB.print(pipEnabled ? F("ON") : F("OFF"));
-    SerialUSB.println(ok ? F(" OK") : F(" NACK"));
-  } else if (eqIgnoreCase(tok1, "scan") && !has2) {
+    putPgm(pipEnabled ? PSTR("PIP 1") : PSTR("PIP 0"));
+    putOk(ok);
+  } else if (p[0] == 's' && p[1] == 'c' && p[2] == 'a' && p[3] == 'n' && atEnd(p + 4)) {
     printBusStatus();
-  } else if ((eqIgnoreCase(tok1, "help") || eqIgnoreCase(tok1, "?")) && !has2) {
-    printHelp();
-  } else if (eqIgnoreCase(tok1, "get")) {
-    uint8_t vcp = 0;
-    if (!has2 || has3 || !parseHexByte(tok2, vcp)) {
-      SerialUSB.println(F("Use: get <vcp>"));
-      return;
+  } else if ((p[0] == '?' && atEnd(p + 1)) ||
+             (p[0] == 'h' && p[1] == 'e' && p[2] == 'l' && p[3] == 'p' && atEnd(p + 4))) {
+    putPgm(PSTR("r|p|pip|scan|get|set|pbp|<hex>\n"));
+  } else if (p[0] == 'g' && (p[1] == ' ' || (p[1] == 'e' && p[2] == 't' && p[3] == ' '))) {
+    uint16_t vcp = 0;
+    skipWord(p);
+    if (parseNextHex(p, vcp) && vcp <= 0xFF && atEnd(p)) {
+      readAndPrintVcp((uint8_t)vcp);
+    } else {
+      putPgm(PSTR("?\n"));
     }
-    readAndPrintVcp(vcp);
-  } else if (eqIgnoreCase(tok1, "set")) {
-    uint8_t vcp = 0;
+  } else if ((p[0] == 'w' && p[1] == ' ') ||
+             (p[0] == 's' && p[1] == 'e' && p[2] == 't' && p[3] == ' ')) {
+    uint16_t vcp = 0;
     uint16_t val = 0;
-    if (!has2 || !has3 || hasExtra || !parseHexByte(tok2, vcp) || !parseHexUint16(tok3, val)) {
-      SerialUSB.println(F("Use: set <vcp> <val>"));
-      return;
+    skipWord(p);
+    if (parseNextHex(p, vcp) && vcp <= 0xFF && parseNextHex(p, val) && atEnd(p)) {
+      writeAndPrintVcp((uint8_t)vcp, val);
+    } else {
+      putPgm(PSTR("?\n"));
     }
-    writeAndPrintVcp(vcp, val);
-  } else if (eqIgnoreCase(tok1, "pbp")) {
+  } else if (p[0] == 'p' && p[1] == 'b' && p[2] == 'p' && p[3] == ' ') {
     uint16_t val = 0;
-    if (!has2 || has3 || !parseHexUint16(tok2, val)) {
-      SerialUSB.println(F("Use: pbp <hex>"));
-      return;
+    skipWord(p);
+    if (parseNextHex(p, val) && atEnd(p)) {
+      writeAndPrintVcp(VCP_SAMSUNG_PBP, val);
+    } else {
+      putPgm(PSTR("?\n"));
     }
-    writeAndPrintVcp(VCP_SAMSUNG_PBP, val);
-  } else if (!has2) {
-    uint16_t val = 0;
-    if (!parseHexUint16(tok1, val)) {
-      SerialUSB.println(F("Unknown. Type help"));
-      return;
-    }
-    writeAndPrintVcp(VCP_INPUT_SOURCE, val);
   } else {
-    SerialUSB.println(F("Unknown. Type help"));
+    uint16_t val = 0;
+    if (parseNextHex(p, val) && atEnd(p)) {
+      writeAndPrintVcp(VCP_INPUT_SOURCE, val);
+    } else {
+      putPgm(PSTR("?\n"));
+    }
   }
 }
 
 void pollSerialUSB() {
-  static char rxBuf[24];
+  static char rxBuf[20];
   static uint8_t rxLen = 0;
 
   while (SerialUSB.available()) {
-    const char c = (char)SerialUSB.read();
+    char c = (char)SerialUSB.read();
     if (c == '\r' || c == '\n') {
       if (rxLen > 0) {
         rxBuf[rxLen] = '\0';
@@ -485,99 +408,93 @@ void pollSerialUSB() {
         processSerialLine(rxBuf);
       }
     } else if (rxLen < (uint8_t)(sizeof(rxBuf) - 1)) {
+      if (c >= 'A' && c <= 'Z') c = (char)(c + ('a' - 'A'));
       rxBuf[rxLen++] = c;
     }
   }
   SerialUSB.refresh();
 }
 
-// In DigiCDC mode, P1 cycles between DisplayPort and HDMI 1
-static const uint16_t CYCLE_INPUTS[] = { VAL_DP, VAL_HDMI1 };
-static const uint8_t NUM_CYCLE_INPUTS = sizeof(CYCLE_INPUTS) / sizeof(CYCLE_INPUTS[0]);
+// In DigiCDC mode, P1 cycles strictly between DisplayPort and HDMI 1
+static const uint16_t CYCLE_INPUTS[2] = { VAL_DP, VAL_HDMI1 };
 static uint8_t cycleIndex = 0;
-static bool p1LastReading = LOW;
-static bool p1StableState = LOW;
-static uint32_t p1LastChangeMs = 0;
+static bool p1LastReading = false;
+static bool p1StableState = false;
+static uint16_t p1LastChangeMs = 0;
 
 #else
 
 struct SourceTrigger {
-  uint8_t pin;
-  bool activeLow;     // true: button to GND (INPUT_PULLUP); false: button to 5V + 10k pull-down (INPUT)
+  uint8_t bit;
+  bool activeLow;
   uint8_t vcpCode;
   uint16_t value;
   bool isPipToggle;
   bool lastReading;
   bool stableState;
-  uint32_t lastChangeMs;
+  uint16_t lastChangeMs;
 };
 
-SourceTrigger triggers[] = {
-  { PIN_BTN_DP,    false, VCP_INPUT_SOURCE, VAL_DP,     false, LOW,  LOW,  0 },
-  { PIN_BTN_HDMI1, true,  VCP_INPUT_SOURCE, VAL_HDMI1,  false, HIGH, HIGH, 0 },
-  { PIN_BTN_PIP,   true,  VCP_SAMSUNG_PBP,  VAL_PIP_ON, true,  HIGH, HIGH, 0 },
+SourceTrigger triggers[3] = {
+  { BIT_BTN1, false, VCP_INPUT_SOURCE, VAL_DP,     false, false, false, 0 },
+  { BIT_BTN2, true,  VCP_INPUT_SOURCE, VAL_HDMI1,  false, true,  true,  0 },
+  { BIT_BTN3, true,  VCP_SAMSUNG_PBP,  VAL_PIP_ON, true,  true,  true,  0 },
 };
-
-static const uint8_t NUM_TRIGGERS = sizeof(triggers) / sizeof(triggers[0]);
 
 #endif
 
 void setup() {
   i2cInit();
 
+  // P1 input without internal pull-up (external 10k pull-down R3, active-HIGH)
+  DDRB  &= (uint8_t)~(1 << BIT_BTN1);
+  PORTB &= (uint8_t)~(1 << BIT_BTN1);
+
 #if ENABLE_DIGICDC
-  pinMode(PIN_BTN_DP, INPUT); // P1 active-HIGH with external 10k pull-down R3
   SerialUSB.begin();
   waitMs(500);
-  SerialUSB.println(F("Odyssey DDC/CI (DigiCDC)"));
   printBusStatus();
-  printHelp();
 #else
-  for (uint8_t i = 0; i < NUM_TRIGGERS; ++i) {
-    pinMode(triggers[i].pin, triggers[i].activeLow ? INPUT_PULLUP : INPUT);
-  }
+  // P3 and P4 inputs with internal pull-up (active-LOW buttons to GND)
+  DDRB  &= (uint8_t)~(1 << BIT_BTN2);
+  PORTB |=  (uint8_t)(1 << BIT_BTN2);
+  DDRB  &= (uint8_t)~(1 << BIT_BTN3);
+  PORTB |=  (uint8_t)(1 << BIT_BTN3);
   waitMs(200);
 #endif
 }
 
 void loop() {
-  const uint32_t now = millis();
+  const uint16_t now = (uint16_t)millis();
 
 #if ENABLE_DIGICDC
-  // Single cycle button on P1 (active-HIGH): DisplayPort <-> HDMI 1
-  const bool reading = (digitalRead(PIN_BTN_DP) == HIGH);
+  const bool reading = ((PINB & (1 << BIT_BTN1)) != 0);
   if (reading != p1LastReading) {
     p1LastChangeMs = now;
     p1LastReading = reading;
   }
-  if ((now - p1LastChangeMs) >= DEBOUNCE_MS && reading != p1StableState) {
+  if ((uint16_t)(now - p1LastChangeMs) >= DEBOUNCE_MS && reading != p1StableState) {
     p1StableState = reading;
-    if (p1StableState == HIGH) {
+    if (p1StableState) {
       writeAndPrintVcp(VCP_INPUT_SOURCE, CYCLE_INPUTS[cycleIndex]);
-      cycleIndex = (uint8_t)((cycleIndex + 1) % NUM_CYCLE_INPUTS);
+      cycleIndex ^= 1;
     }
   }
-
   pollSerialUSB();
 #else
-  for (uint8_t i = 0; i < NUM_TRIGGERS; ++i) {
+  for (uint8_t i = 0; i < 3; ++i) {
     SourceTrigger& t = triggers[i];
-    const bool reading = (digitalRead(t.pin) == HIGH);
-
+    const bool reading = ((PINB & (1 << t.bit)) != 0);
     if (reading != t.lastReading) {
       t.lastChangeMs = now;
       t.lastReading = reading;
     }
-
-    if ((now - t.lastChangeMs) >= DEBOUNCE_MS && reading != t.stableState) {
+    if ((uint16_t)(now - t.lastChangeMs) >= DEBOUNCE_MS && reading != t.stableState) {
       t.stableState = reading;
       const bool pressed = t.activeLow ? !t.stableState : t.stableState;
       if (pressed) {
-        if (t.isPipToggle) {
-          togglePip();
-        } else {
-          setVcp(t.vcpCode, t.value);
-        }
+        if (t.isPipToggle) togglePip();
+        else setVcp(t.vcpCode, t.value);
       }
     }
   }
