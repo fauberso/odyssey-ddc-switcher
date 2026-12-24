@@ -97,8 +97,9 @@ inline void sclLow()     { DDRB |=  (uint8_t)(1 << BIT_SCL); }
 
 inline void sclRelease() {
   DDRB &= (uint8_t)~(1 << BIT_SCL);
-  // Support clock stretching while staying well under V-USB's 10 ms service window
-  uint16_t timeout = 400;
+  // Short clock-stretch wait (~500 us max) so a disconnected/floating SCL pin
+  // never stalls V-USB past its 10 ms service window.
+  uint8_t timeout = 100;
   while ((PINB & (1 << BIT_SCL)) == 0 && --timeout > 0) {
     delayMicroseconds(5);
   }
@@ -452,8 +453,8 @@ void setup() {
 
 #if ENABLE_DIGICDC
   SerialUSB.begin();
-  waitMs(500);
-  printBusStatus();
+  // Do not run I2C bus scans or write before the host finishes USB enumeration.
+  // Open the serial port after ~6 seconds and type 'scan' or '?'.
 #else
   // P3 and P4 inputs with internal pull-up (active-LOW buttons to GND)
   DDRB  &= (uint8_t)~(1 << BIT_BTN2);
