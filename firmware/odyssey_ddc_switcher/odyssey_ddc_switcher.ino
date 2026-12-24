@@ -119,7 +119,7 @@ bool setVcp(uint8_t vcpCode, uint16_t value) {
 // VESA DDC/CI "Get VCP Feature" (Command 0x01)
 // Request: [0x6E] 0x51 0x82 0x01 <vcp> <xor_checksum>
 // Reply:   [0x6F] 0x6E 0x88 0x02 <rc> <vcp> <type> <mh> <ml> <sh> <sl> <chk>
-bool getVcp(uint8_t vcpCode, uint16_t& currentVal, uint16_t* maxVal = nullptr) {
+bool getVcp(uint8_t vcpCode, uint16_t& currentVal, uint16_t* maxVal) {
   const uint8_t destWrite = (uint8_t)(I2C_ADDR_DDC_CI << 1); // 0x6E
   const uint8_t chk = destWrite ^ 0x51 ^ 0x82 ^ 0x01 ^ vcpCode;
 
@@ -172,7 +172,7 @@ bool getVcp(uint8_t vcpCode, uint16_t& currentVal, uint16_t* maxVal = nullptr) {
     return false;
   }
 
-  if (maxVal != nullptr) {
+  if (maxVal != NULL) {
     *maxVal = ((uint16_t)buf[6] << 8) | buf[7];
   }
   currentVal = ((uint16_t)buf[8] << 8) | buf[9];
@@ -246,13 +246,13 @@ bool nextToken(const char*& p, char* out, size_t outSize) {
 }
 
 bool parseHexUint16(const char* str, uint16_t& out) {
-  if (str == nullptr || *str == '\0') return false;
+  if (str == NULL || *str == '\0') return false;
   if (str[0] == '0' && (str[1] == 'x' || str[1] == 'X')) {
     str += 2;
   }
   if (*str == '\0') return false;
 
-  char* endPtr = nullptr;
+  char* endPtr = NULL;
   unsigned long parsed = strtoul(str, &endPtr, 16);
   if (endPtr == str || *endPtr != '\0' || parsed > 0xFFFFUL) {
     return false;
@@ -299,7 +299,7 @@ void writeAndPrintVcp(uint8_t vcpCode, uint16_t value) {
 // and falls back to local state if the read fails.
 void togglePip() {
   uint16_t cur = 0;
-  if (getVcp(VCP_SAMSUNG_PBP, cur)) {
+  if (getVcp(VCP_SAMSUNG_PBP, cur, NULL)) {
     pipEnabled = ((cur & 0xFF) != VAL_PBP_OFF);
   }
   pipEnabled = !pipEnabled;

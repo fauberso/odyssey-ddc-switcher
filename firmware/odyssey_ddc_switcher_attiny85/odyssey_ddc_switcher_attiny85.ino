@@ -249,7 +249,7 @@ bool setVcp(uint8_t vcpCode, uint16_t value) {
 // VESA DDC/CI "Get VCP Feature" (Command 0x01)
 // Request: [0x6E] 0x51 0x82 0x01 <vcp> <xor_checksum>
 // Reply:   [0x6F] 0x6E 0x88 0x02 <rc> <vcp> <type> <mh> <ml> <sh> <sl> <chk>
-bool getVcp(uint8_t vcpCode, uint16_t& currentVal, uint16_t* maxVal = nullptr) {
+bool getVcp(uint8_t vcpCode, uint16_t& currentVal, uint16_t* maxVal) {
   const uint8_t destWrite = (uint8_t)(I2C_ADDR_DDC_CI << 1); // 0x6E
   const uint8_t chk = destWrite ^ 0x51 ^ 0x82 ^ 0x01 ^ vcpCode;
   const uint8_t req[6] = { destWrite, 0x51, 0x82, 0x01, vcpCode, chk };
@@ -287,7 +287,7 @@ bool getVcp(uint8_t vcpCode, uint16_t& currentVal, uint16_t* maxVal = nullptr) {
     return false;
   }
 
-  if (maxVal != nullptr) {
+  if (maxVal != NULL) {
     *maxVal = ((uint16_t)buf[6] << 8) | buf[7];
   }
   currentVal = ((uint16_t)buf[8] << 8) | buf[9];
@@ -298,7 +298,7 @@ bool getVcp(uint8_t vcpCode, uint16_t& currentVal, uint16_t* maxVal = nullptr) {
 // and falls back to local state if the read fails.
 bool togglePip() {
   uint16_t cur = 0;
-  if (getVcp(VCP_SAMSUNG_PBP, cur)) {
+  if (getVcp(VCP_SAMSUNG_PBP, cur, NULL)) {
     pipEnabled = ((cur & 0xFF) != VAL_PBP_OFF);
   }
   pipEnabled = !pipEnabled;
@@ -363,7 +363,7 @@ bool nextToken(const char*& p, char* out, uint8_t outSize) {
 }
 
 bool parseHexUint16(const char* s, uint16_t& out) {
-  if (s == nullptr || *s == '\0') return false;
+  if (s == NULL || *s == '\0') return false;
   if (s[0] == '0' && (s[1] == 'x' || s[1] == 'X')) s += 2;
   if (*s == '\0') return false;
 
